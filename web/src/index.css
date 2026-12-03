@@ -4,6 +4,18 @@
 @tailwind components;
 @tailwind utilities;
 
+.group-settings-table { width:100%; border-collapse:collapse; }
+.group-settings-table th,.group-settings-table td { padding:.7rem; text-align:left; border-bottom:1px solid var(--border, #293444); }
+.group-table-scroll { overflow-x:auto; margin:1rem 0; }
+.group-switch { display:inline-flex; align-items:center; gap:.6rem; margin:.5rem 1rem .5rem 0; }
+.group-switch input[type=checkbox] { width:auto; }
+.group-add { display:flex; gap:.75rem; margin:1rem 0; }
+.group-learning-detail { margin-top:1.25rem; }
+.group-learning-detail article { padding:1rem 0; border-bottom:1px solid var(--border, #293444); }
+.group-learning-detail pre,.request-json pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:32rem; overflow:auto; font-size:.8rem; padding:1rem; background:rgba(0,0,0,.15); }
+.request-list { display:grid; gap:.5rem; margin:1rem 0; }
+.request-list button { text-align:left; overflow-wrap:anywhere; }
+
 :root {
   --bg: #f4f6f5;
   --panel: #ffffff;

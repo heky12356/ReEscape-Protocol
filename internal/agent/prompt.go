@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"project-yume/internal/config"
+	"project-yume/internal/memory"
 )
 
 type PromptSections struct {
@@ -21,7 +22,7 @@ type PromptSections struct {
 }
 
 func BuildSystemPrompt(toolNames []string) string {
-	return BuildPromptSections(toolNames).String()
+	return strings.TrimSpace(BuildPromptSections(toolNames).String() + "\n\n" + memory.GetPersonalityManager().Prompt(config.GetConfig().Character))
 }
 
 func BuildPromptSections(toolNames []string) PromptSections {

@@ -69,7 +69,7 @@ func (fm *FactManager) ReconcilePreferences(userID int64, patch ProfilePatch) {
 	fm.mu.Lock()
 	changed := false
 	for _, fact := range fm.facts[userID] {
-		if fact == nil || fact.Status != FactStatusActive {
+		if fact == nil || fact.Status != FactStatusActive || strings.HasPrefix(fact.SessionID, "group:") {
 			continue
 		}
 		var removed []string
@@ -120,7 +120,7 @@ func (fm *FactManager) UpsertFacts(userID int64, sessionID string, candidates []
 		candidate.Confidence = min(candidate.Confidence, 1)
 		if candidate.Predicate == "likes" || candidate.Predicate == "dislikes" {
 			for _, existing := range fm.facts[userID] {
-				if existing != nil && existing.Object == candidate.Object && existing.Predicate != candidate.Predicate && (existing.Predicate == "likes" || existing.Predicate == "dislikes") {
+				if existing != nil && existing.SessionID == sessionID && existing.Object == candidate.Object && existing.Predicate != candidate.Predicate && (existing.Predicate == "likes" || existing.Predicate == "dislikes") {
 					existing.Status = FactStatusContradicted
 				}
 			}

@@ -81,7 +81,9 @@ func (l *Logger) Configure(level LogLevel, enableFile bool, enableColor bool, lo
 
 	cores := []zapcore.Core{consoleCore}
 
-	if enableFile {
+	if runtimeLogTargetValue.Load() != nil {
+		cores = append(cores, zapcore.NewCore(buildEncoder(LogFormatJSON, false), zapcore.AddSync(databaseLogWriter{}), atomicLevel))
+	} else if enableFile {
 		file, err := openLogFile(logDir)
 		if err != nil {
 			return err

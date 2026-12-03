@@ -45,6 +45,7 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 		return TurnResult{}, fmt.Errorf("turn context is nil")
 	}
 	budget := r.budget
+	ctx = llm.WithRequestScope(ctx, turn.SessionID(), turn.TurnID())
 	if budget.MaxSteps <= 0 || budget.TotalTimeout <= 0 {
 		budget = BudgetFromConfig()
 	}
@@ -52,14 +53,19 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	runCtx, cancel := context.WithTimeout(ctx, budget.TotalTimeout)
 	defer cancel()
 
-	state.GetManager().EnsureSession(turn.SessionID(), turn.UserID(), turn.GroupID(), turn.ChatType())
-	if turn.Trigger() == string(TriggerMessage) && turn.Actor() == string(ActorUser) {
+	sessionOwner := turn.UserID()
+	if turn.GroupID() > 0 {
+		sessionOwner = 0
+	}
+	state.GetManager().EnsureSession(turn.SessionID(), sessionOwner, turn.GroupID(), turn.ChatType())
+	if turn.GroupID() == 0 && turn.Trigger() == string(TriggerMessage) && turn.Actor() == string(ActorUser) {
 		history, _ := selectConversationBeforeTurn(state.GetManager().GetConversation(turn.SessionID()), turn)
 		if err := service.AnalyzeInteractionStyle(runCtx, r.orchestrator, turn.UserID(), turn.SessionID(), turn.TurnID(), turn.Message(), history); err != nil {
 			utils.Warn("style observation skipped: %v", err)
 		}
 	}
 	toolPolicy := r.toolPolicy()
+	toolPolicy.SessionID = turn.SessionID()
 	openAITools := tools.ToOpenAIToolsWithPolicy(r.registry, toolPolicy)
 	messages, err := r.prepareMessages(runCtx, turn, openAITools)
 	if err != nil {
@@ -236,7 +242,7 @@ func (r *Runtime) toolChoiceForStep(turn *TurnContext, step int) any {
 		turn == nil ||
 		len(turn.ActivatedSkills()) > 0 ||
 		len(turn.SkillCandidates()) != 1 ||
-		!containsTool(r.availableToolNames(), "read_skill") {
+		!containsTool(r.availableToolNames(turn), "read_skill") {
 		return "auto"
 	}
 	return openai.ToolChoice{
@@ -253,12 +259,15 @@ func isScheduleManagingTool(execution tools.ExecutionResult) bool {
 
 func (r *Runtime) buildMessages(turn *TurnContext) []openai.ChatCompletionMessage {
 	conversation, checkpoint := state.GetManager().WorkingHistory(turn.SessionID())
+	if turn.frozenHistory != nil {
+		conversation = append([]openai.ChatCompletionMessage(nil), turn.frozenHistory...)
+	}
 	conversation, _ = selectConversationBeforeTurn(conversation, turn)
 	return r.messagesWithHistory(turn, conversation, checkpoint)
 }
 
 func (r *Runtime) messagesWithHistory(turn *TurnContext, conversation []openai.ChatCompletionMessage, checkpoint state.WorkingContext) []openai.ChatCompletionMessage {
-	toolNames := r.availableToolNames()
+	toolNames := r.availableToolNames(turn)
 	if checkpoint.Through >= 0 && checkpoint.Through <= len(conversation) {
 		conversation = conversation[checkpoint.Through:]
 	}
@@ -368,11 +377,15 @@ func normalizeRuntimeVisionImageDetail(raw string) openai.ImageURLDetail {
 	}
 }
 
-func (r *Runtime) availableToolNames() []string {
+func (r *Runtime) availableToolNames(turns ...*TurnContext) []string {
 	if r == nil || r.registry == nil {
 		return nil
 	}
-	toolsList := r.registry.ListAvailable(r.toolPolicy())
+	policy := r.toolPolicy()
+	if len(turns) > 0 && turns[0] != nil {
+		policy.SessionID = turns[0].SessionID()
+	}
+	toolsList := r.registry.ListAvailable(policy)
 	toolNames := make([]string, 0, len(toolsList))
 	for _, tool := range toolsList {
 		toolNames = append(toolNames, tool.Name())

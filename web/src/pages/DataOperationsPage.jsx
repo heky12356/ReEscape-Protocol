@@ -89,13 +89,13 @@ export function DataOperationsPage() {
           >
             <div className="data-actions">
               <div>
-                <h4>ZIP 文件数据</h4>
+                <h4>{overview.backend === "sqlite" ? "运行数据导出" : "ZIP 文件数据"}</h4>
                 <p>
                   {overview.backend === "sqlite"
-                    ? "仅导出允许传输的普通文件，不包含活动 SQLite 快照、事件和状态。目录中可能仍有旧 JSON，不能用 ZIP 代替数据库备份。"
+                    ? "导出完整 SQLite 数据库，包含群观察、历史、摘要、表达、人格和请求记录。"
                     : "导出允许传输的运行数据文件。运行中可能跨越多次刷盘，不承诺跨文件同一时间点快照。"}
                 </p>
-                <p>排除运行库、sidecar、密钥、锁、备份目录和恢复材料。</p>
+                <p>{overview.backend === "sqlite" ? "配置文件保留在原处；备份只包含已提交的数据。" : "排除运行库、sidecar、密钥、锁、备份目录和恢复材料。"}</p>
                 <button
                   className="btn-primary"
                   disabled={busy}
@@ -103,7 +103,7 @@ export function DataOperationsPage() {
                 >
                   {transfers.submitting === "export"
                     ? "正在创建…"
-                    : "创建 ZIP 导出"}
+                    : overview.backend === "sqlite" ? "创建 SQLite 导出" : "创建 ZIP 导出"}
                 </button>
               </div>
               <div>

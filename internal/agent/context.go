@@ -1,6 +1,7 @@
 package agent
 
 import (
+	openai "github.com/sashabaranov/go-openai"
 	"strings"
 	"time"
 
@@ -50,9 +51,11 @@ type TurnContext struct {
 	automaticMemory            string
 	automaticMemorySet         bool
 	usedStyleIDs               []string
+	frozenHistory              []openai.ChatCompletionMessage
 }
 
 type TurnInput struct {
+	HistorySnapshot            []openai.ChatCompletionMessage
 	RequestID                  string
 	TurnID                     string
 	SessionID                  string
@@ -92,6 +95,7 @@ func NewTurnContext(input TurnInput) *TurnContext {
 		input.Actor = ActorUser
 	}
 	return &TurnContext{
+		frozenHistory:              input.HistorySnapshot,
 		requestID:                  input.RequestID,
 		turnID:                     firstNonEmpty(input.TurnID, input.RequestID),
 		sessionID:                  input.SessionID,

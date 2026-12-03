@@ -1,12 +1,12 @@
 # 运维与数据查询
 
-管理后台提供受认证保护的异步文件导出、上传预检查和 SQLite 备份接口。ZIP 文件传输与 SQLite 整库备份是两种不同产物；实际数据恢复通过停机 CLI 执行。
+管理后台提供受认证保护的 SQLite 整库导出/备份和旧 ZIP 上传预检查。机器人运行数据统一写入 SQLite；实际数据恢复通过停机 CLI 执行。群配置、记忆范围、摘要和请求查看见[群聊与人格学习](./group-chat.md)。
 
-ZIP 范围是 `DATA_DIR` 中允许传输的运行数据文件，排除 `exports`、`imports`、备份目录、`.maintenance`、`.env*`、管理会话、进程锁和数据库文件。自定义 `SQLITE_PATH`、其 WAL/SHM/journal 及 `SQLITE_BACKUP_DIR` 也受保护，不受数据库文件名或是否位于 DATA_DIR 内影响。
+以下 ZIP 文件格式和范围用于旧版本的离线迁移兼容。范围是 `DATA_DIR` 中允许传输的文件，排除 `exports`、`imports`、备份目录、`.maintenance`、`.env*`、管理会话、进程锁和数据库文件。自定义 `SQLITE_PATH`、其 WAL/SHM/journal 及 `SQLITE_BACKUP_DIR` 也受保护，不受数据库文件名或是否位于 DATA_DIR 内影响。
 
 ## WebUI 数据运维
 
-登录后打开“数据运维”。页面根据活动后端显示 ZIP 导出、SQLite 备份、上传预检查、任务阶段/失败原因和下载入口。file 后端不显示 SQLite 备份操作；SQLite 的 ZIP 只包含普通文件，不包含活动快照、事件或状态，目录中遗留的旧 JSON 也不能代替数据库备份。
+登录后打开“数据运维”。页面根据活动后端显示 ZIP 导出、SQLite 备份、上传预检查、任务阶段/失败原因和下载入口。运行时导出和备份都生成完整 SQLite 副本，包含群观察、原始历史、摘要、表达、人格、请求和日志。旧 JSON 仅作为首次导入来源。
 
 选择非空 ZIP 后点击“上传并预检查”，完成后查看文件数量、总大小及折叠的详细清单。`预检查通过` 会同时显示“数据尚未恢复（applied=false）”。页面没有在线覆盖按钮；下方按后端展示停机、保留旧数据、替换范围、CLI 参数和恢复后检查步骤。占位路径必须按实际部署填写，`datactl` 不自动加载 `.env`。
 
@@ -32,9 +32,9 @@ GET /api/admin/transfers
 
 失败为 `status=failed/stage=failed`；服务停止发出取消请求，协作中止的任务为 `cancelled`。已完成的提交不因取消而回滚。整个 Manager 同时只接受一个导出、上传暂存/预检查或 SQLite 备份；并发创建返回 `409`、`code: "transfer_busy"`，关闭后拒绝新任务。
 
-Job 元数据仅保存在进程内，最多 100 条，创建新任务时回收最早的终态记录；不因此删除产物。服务重启、记录回收或未知 ID 返回 `404`，WebUI 将已知旧任务标为“已失效 / 不存在”，不会一直轮询或把旧状态冒充当前任务。重启后不会自动续跑；保留的包不会自动应用。
+Job 元数据持久化到 SQLite，重启后加载最近 100 条。已完成且备份仍存在的任务可以继续下载；中断中的任务显示 cancelled，不自动续跑。旧文件模式工具保留原有内存任务兼容行为。保留的导入包不会自动应用。
 
-成功 ZIP 位于 `DATA_DIR/exports/<id>.zip`，成功预检查包位于 `DATA_DIR/imports/.upload-<id>.zip`，SQLite 备份位于实际 `SQLITE_BACKUP_DIR`。成功产物不自动过期；部署方应定期安排停机、确认没有任务/下载后按自己的保留策略清理。记录被回收或服务重启后，保留文件不再通过旧 Job URL 下载，应通过服务器维护流程取回。
+成功预检查的旧 ZIP 保存在 SQLite `binary_outputs`，通过任务下载接口取回；临时上传文件在保存后删除。整库备份文件位于 `SQLITE_BACKUP_DIR`，产物本身也是 SQLite 数据库。成功产物不自动过期，按部署保留策略管理。
 
 正常失败/取消会删除失败上传包和 ZIP 临时文件；SQLite 备份自身清理私有暂存文件。进程被强制终止或崩溃时可能遗留 `.tmp`、`.upload-*` 或备份暂存文件，需停机核对后人工清理，不自动恢复执行。恢复 journal、回滚旧文件与完整原文件集应保留用于排错，不按普通传输临时文件删除。
 
@@ -60,7 +60,7 @@ GET /api/admin/transfers/{id}
 GET /api/admin/transfers/{id}/download
 ```
 
-导出 ZIP 包含版本化 `manifest.json`，每个文件记录相对路径、大小和 SHA-256。导出和压缩过程在后台执行，客户端应轮询 Job 状态。
+运行时该接口返回 kind=sqlite_backup，导出完整数据库。下述 ZIP 清单约束仅用于旧格式的兼容工具：ZIP 包含版本化 manifest.json，每个文件记录相对路径、大小和 SHA-256。任务在后台执行，客户端应轮询 Job 状态。
 
 ZIP 导出同样遵守 128 MiB、4096 文件和 1 MiB manifest 上限。打包时再次核对文件大小/hash，源文件在扫描与写入之间变化会失败，不发布清单不匹配的 ZIP；失败后可在低流量时重试。
 
@@ -75,7 +75,7 @@ Content-Type: multipart/form-data
 
 该接口返回 `kind: "import_validation"` 的异步 Job。服务端限制压缩包和解压总大小为 128 MiB、文件数为 4096、manifest 为 1 MiB，并检查版本、规范相对路径、重复项、大小、SHA-256、符号链接与受保护路径。
 
-**`completed` 只表示预检查通过，`applied` 始终为 false，不表示数据已恢复。** 验证成功的包保留在 `DATA_DIR/imports/.upload-<job-id>.zip`，`nextAction` 提示后续停机命令；失败包删除。服务重启后内存 Job 会失效，已暂存的包不会自动执行。需要恢复时按下述 CLI 流程操作。
+**`completed` 只表示预检查通过，`applied` 始终为 false，不表示数据已恢复。** 验证成功的包保存到 SQLite，可通过任务下载接口下载后按 nextAction 进行停机恢复；失败临时包删除。重启后保留任务结果，已验证的包不会自动执行。
 
 运行中的 ZIP 导出可能跨越多次刷盘，不承诺跨文件的同一时间点快照；SQLite 数据应使用整库备份。
 

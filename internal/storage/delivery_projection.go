@@ -131,7 +131,7 @@ func sessionSummary(payload []byte) ([]byte, error) {
 		return nil, err
 	}
 	summary := make(map[string]json.RawMessage)
-	for _, key := range []string{"id", "user_id", "group_id", "chat_type", "current_state", "summary", "active_topics", "last_reply", "last_user_message_at", "last_assistant_message_at", "last_interaction_at", "last_proactive_at", "next_scheduled_at", "last_updated"} {
+	for _, key := range []string{"id", "user_id", "group_id", "chat_type", "current_state", "summary", "working_context", "active_topics", "last_reply", "last_user_message_at", "last_assistant_message_at", "last_interaction_at", "last_proactive_at", "next_scheduled_at", "last_updated"} {
 		if value, ok := fields[key]; ok {
 			summary[key] = value
 		}

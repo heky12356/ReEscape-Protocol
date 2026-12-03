@@ -24,11 +24,11 @@ OneBot event
 - `internal/admin`：配置、日志、健康检查和指标接口
 - `web`：管理后台前端
 
-SQLite 的 `snapshots` 保留 Manager 的完整状态快照；Session/Intent/OpenLoop 与聊天消息是派生读模型，Delivery 来源于事实事件。schema 4 的 `conversation_messages` 按会话与序号索引，消息分页独立于完整 Session payload；`conversation_revisions` 记录单个会话聊天内容版本。重复保存不重复消息，删除会话会清理派生聊天。
+SQLite 的 `snapshots` 保留 Manager 的完整状态快照；Session/Intent/OpenLoop 与聊天消息是派生读模型，Delivery 来源于事实事件。schema 5 继续使用 `conversation_messages` 按会话与序号索引，消息分页独立于完整 Session payload；`conversation_revisions` 记录单个会话聊天内容版本。重复保存不重复消息，删除会话会清理派生聊天。
 
 WebUI 的“会话与状态”先读取活动 Persistence 能力，再查询分类列表、概要、详情和消息页；请求切换与卸载会取消旧查询，401 接入现有登录失效流程。聊天只展示已保存的 user/assistant 事实，默认不加载远端附件或展开原始 payload。file 后端提供明确的能力提示，继续使用原持久化方式。
 
-“数据运维”连接同一活动实例的 TransferManager，统一列出导出、上传预检查和 SQLite 备份任务。Manager 串行保留一个工作槽，后台任务有阶段、结果报告、取消与临时文件清理；列表最多保留 100 个内存记录，成功产物按部署策略保留。浏览器只保存已知 Job ID，轮询不会重复创建任务，大文件交由浏览器下载。在线恢复入口明确拒绝覆盖，实际恢复仍由独立 datactl 在停机后持锁执行。
+“数据运维”连接同一活动实例的 TransferManager，统一列出导出、上传预检查和 SQLite 备份任务。Manager 串行保留一个工作槽，后台任务有阶段、结果报告、取消与临时文件清理；任务记录保存在 SQLite，列表最多加载 100 条，成功产物按部署策略保留。浏览器只保存已知 Job ID，轮询不会重复创建任务，大文件交由浏览器下载。在线恢复入口明确拒绝覆盖，实际恢复仍由独立 datactl 在停机后持锁执行。
 
 ReAct Runtime 是消息处理的唯一主链路。关闭 `ENABLE_REACT_AGENT` 时，系统会明确报告运行时不可用，不会静默回退到旧 handler 路径。
 
@@ -61,3 +61,5 @@ WebUI 事件页先建立近期基线，再接流；客户端按精确字符串 c
 模型调用经过 `internal/llm` 的 ModelTask、Provider 和 Orchestrator 边界。Agent 使用 `reply` 任务生成回复，请求前的阈值压缩使用 `memory` 任务及 `AI_MEMORY_MODEL`；`planner` 仍预留独立配置 `AI_PLANNER_MODEL`，未配置时回退到 `AI_MODEL`。完整对话、可续接工作摘要、每轮自动召回与独立表达学习层的边界见 [记忆设计](./memory.md)。
 
 Tool Call 与 Tool Result 在发送给模型前、收到模型响应后和执行结果落地前进行关联校验，拒绝孤儿结果、重复或乱序 call ID。模型调用失败会生成脱敏 `FailureSnapshot` 和 `llm_request_failed` 事件；快照只保留结构与摘要哈希，`ReplayRequest` 生成占位请求，不会自动调用 Provider 或触发消息投递。
+
+群接入使用 GroupChatManager：先同步保存原始观察，再独立推进参与判断和表达学习游标。群 session 以群号隔离，成员公开事实按作者保存；完整请求审计与运行日志也写入 SQLite。请求构造和数据范围见[群聊与人格学习](./group-chat.md)。

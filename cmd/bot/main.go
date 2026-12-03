@@ -18,14 +18,14 @@ func main() {
 
 	if err := utils.ConfigureDefaultLogger(
 		utils.ParseLogLevel(cfg.LogLevel),
-		cfg.LogToFile,
+		false,
 		cfg.LogEnableColor,
 		cfg.LogDir,
 		cfg.LogFormat,
 	); err != nil {
 		fmt.Fprintf(os.Stderr, "configure logger failed: %v\n", err)
 	}
-	if err := utils.ConfigureAIRawLogger(cfg.EnableAIRawLog, cfg.LogDir); err != nil {
+	if err := utils.ConfigureAIRawLogger(false, cfg.LogDir); err != nil {
 		fmt.Fprintf(os.Stderr, "configure ai raw logger failed: %v\n", err)
 	}
 

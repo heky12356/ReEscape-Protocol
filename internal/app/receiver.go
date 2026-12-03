@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"html"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +18,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context.Context) error {
+func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context.Context, observers ...func(context.Context, model.Msg) error) error {
 	defer close(msgChan)
 
 	for {
@@ -68,6 +70,9 @@ func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context
 				continue
 			}
 			internalMsg := model.Msg{
+				RawEvent:  append(json.RawMessage(nil), message...),
+				SelfID:    msg.Self_id,
+				Nickname:  msg.Sender.Nickname,
 				Message:   msg.Raw_message,
 				Parts:     buildIncomingMessageParts(msg),
 				User_id:   msg.User_id,
@@ -82,6 +87,28 @@ func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context
 				}(),
 			}
 
+			for _, segment := range msg.Message {
+				if segment.Type == "at" {
+					id, _ := strconv.ParseInt(decodeIncomingSegmentValue(segment.Data["qq"]), 10, 64)
+					if id > 0 {
+						internalMsg.Mentions = append(internalMsg.Mentions, id)
+					}
+				}
+				if segment.Type == "reply" {
+					internalMsg.ReplyTo, _ = strconv.ParseInt(decodeIncomingSegmentValue(segment.Data["id"]), 10, 64)
+				}
+			}
+			if msg.Sender.Card != "" {
+				internalMsg.Nickname = msg.Sender.Card
+			}
+			if internalMsg.Type == 0 && len(observers) > 0 {
+				for _, observe := range observers {
+					if err := observe(ctx, internalMsg); err != nil {
+						return fmt.Errorf("persist group observation: %w", err)
+					}
+				}
+				continue
+			}
 			var accepted bool
 			internalMsg, accepted = inbound.RegisterUserMessage(internalMsg)
 			if !accepted {
@@ -161,6 +188,12 @@ func decodeIncomingSegmentValue(value json.RawMessage) string {
 		return ""
 	}
 	if err := json.Unmarshal(value, &decoded); err != nil {
+		var number json.Number
+		if json.Unmarshal(value, &number) == nil {
+			if _, err := number.Int64(); err == nil {
+				return number.String()
+			}
+		}
 		return ""
 	}
 	return strings.TrimSpace(html.UnescapeString(decoded))

@@ -106,6 +106,9 @@ func ListRelevantImageAssets(query string, limit int) ([]ImageAsset, error) {
 }
 
 func ResolveImageAssetCQFile(asset ImageAsset) (string, error) {
+	if strings.HasPrefix(asset.File, "sqlite:") {
+		return databaseCQImage(strings.TrimPrefix(asset.File, "sqlite:"))
+	}
 	file := strings.TrimSpace(asset.File)
 	if file == "" {
 		return "", fmt.Errorf("image asset file is empty: %s", asset.ID)
@@ -150,6 +153,10 @@ func loadImageAssetCatalog() (imageAssetCatalog, error) {
 	}
 
 	data, err := os.ReadFile(filepath.Clean(path))
+	if os.IsNotExist(err) && assetDatabase.Load() != nil {
+		data = []byte(`{"assets":[]}`)
+		err = nil
+	}
 	if err != nil {
 		return imageAssetCatalog{}, err
 	}
@@ -161,6 +168,25 @@ func loadImageAssetCatalog() (imageAssetCatalog, error) {
 
 	for i := range catalog.Assets {
 		catalog.Assets[i] = normalizeImageAsset(catalog.Assets[i])
+	}
+	if db := assetDatabase.Load(); db != nil {
+		stored, err := databaseAssets(db)
+		if err != nil {
+			return imageAssetCatalog{}, err
+		}
+		for _, asset := range stored {
+			replaced := false
+			for i, existing := range catalog.Assets {
+				if strings.EqualFold(existing.ID, asset.ID) {
+					catalog.Assets[i] = asset
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				catalog.Assets = append(catalog.Assets, asset)
+			}
+		}
 	}
 	return catalog, nil
 }

@@ -88,7 +88,7 @@ type Config struct {
 	// 存储配置
 	DataDir             string // 数据目录
 	LogDir              string // 日志目录
-	PersistenceBackend  string // 持久化后端：file 或 sqlite
+	PersistenceBackend  string // 运行时持久化后端固定为 sqlite
 	SQLitePath          string // SQLite 数据库文件路径
 	SQLiteBusyTimeoutMs int    // SQLite busy_timeout（毫秒）
 	SQLiteBackupDir     string // SQLite 备份目录
@@ -115,6 +115,7 @@ type Config struct {
 	ContextSummaryTokens         int
 	EnableLongTermMemory         bool // 自动提取明确的用户事实和偏好
 	EnableStyleLearning          bool // 持久表达学习与自动召回
+	GroupChat                    GroupChatConfig
 	EnableStyleObservation       bool // 语义观察普通对话、教学和反馈
 	StyleMinObservations         int  // 候选晋升需要的独立回合数
 	StyleAnalysisTimeoutSeconds  int  // 表达观察的独立超时
@@ -261,7 +262,8 @@ func init() {
 	// 存储配置
 	config.DataDir = getStringEnv("DATA_DIR", "./data")
 	config.LogDir = getStringEnv("LOG_DIR", "./logs")
-	config.PersistenceBackend = getStringEnv("PERSISTENCE_BACKEND", "file")
+	config.PersistenceBackend = "sqlite"
+	_ = os.Setenv("PERSISTENCE_BACKEND", "sqlite")
 	config.SQLitePath = getStringEnv("SQLITE_PATH", filepath.Join(config.DataDir, "runtime.sqlite"))
 	config.SQLiteBusyTimeoutMs = getIntEnv("SQLITE_BUSY_TIMEOUT_MS", 5000)
 	config.SQLiteBackupDir = getStringEnv("SQLITE_BACKUP_DIR", filepath.Join(config.DataDir, "backups"))
@@ -285,6 +287,9 @@ func init() {
 	config.ContextSummaryTokens = getIntEnv("CONTEXT_SUMMARY_TOKENS", 1024)
 	config.EnableLongTermMemory = getBoolEnv("ENABLE_LONG_TERM_MEMORY", true)
 	config.EnableStyleLearning = getBoolEnv("ENABLE_STYLE_LEARNING", true)
+	if err := loadGroupChatConfig(config); err != nil {
+		panic(err)
+	}
 	config.EnableStyleObservation = getBoolEnv("ENABLE_STYLE_OBSERVATION", true)
 	config.StyleMinObservations = getIntEnv("STYLE_MIN_OBSERVATIONS", 3)
 	config.StyleAnalysisTimeoutSeconds = getIntEnv("STYLE_ANALYSIS_TIMEOUT_SECONDS", 10)

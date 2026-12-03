@@ -82,7 +82,7 @@ func TestValidateConfigPersistenceSettings(t *testing.T) {
 func TestChangedScopesDetectsStorageSettings(t *testing.T) {
 	before := cloneConfig(GetConfig())
 	after := cloneConfig(before)
-	after.PersistenceBackend = "sqlite"
+	after.PersistenceBackend = "file"
 	if scopes := changedScopes(before, after); !containsScope(scopes, ScopeStorage) {
 		t.Fatalf("storage change did not produce storage scope: %v", scopes)
 	}

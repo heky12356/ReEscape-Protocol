@@ -18,24 +18,28 @@ const StyleFlushTaskName = "learned_styles"
 // LearnedStyle augments the character card without rewriting its identity.
 // Examples retain their real user-input or delivered-reply provenance.
 type LearnedStyle struct {
-	ID         string          `json:"id"`
-	Character  string          `json:"character"`
-	UserID     int64           `json:"user_id"`
-	SessionID  string          `json:"session_id"`
-	Dimension  string          `json:"dimension"`
-	Rule       string          `json:"rule"`
-	Example    string          `json:"example,omitempty"`
-	Cues       []string        `json:"cues,omitempty"`
-	Source     string          `json:"source"`
-	SourceKind string          `json:"source_kind"`
-	Version    int             `json:"version"`
-	Status     string          `json:"status"`
-	CreatedAt  time.Time       `json:"created_at"`
-	RejectedBy string          `json:"rejected_by,omitempty"`
-	Key        string          `json:"key,omitempty"`
-	Evidence   []StyleEvidence `json:"evidence,omitempty"`
-	Confidence float64         `json:"confidence,omitempty"`
-	UpdatedAt  time.Time       `json:"updated_at,omitempty"`
+	ID              string          `json:"id"`
+	Character       string          `json:"character"`
+	UserID          int64           `json:"user_id"`
+	SessionID       string          `json:"session_id"`
+	Dimension       string          `json:"dimension"`
+	Rule            string          `json:"rule"`
+	Example         string          `json:"example,omitempty"`
+	Cues            []string        `json:"cues,omitempty"`
+	Source          string          `json:"source"`
+	SourceKind      string          `json:"source_kind"`
+	Version         int             `json:"version"`
+	Status          string          `json:"status"`
+	CreatedAt       time.Time       `json:"created_at"`
+	RejectedBy      string          `json:"rejected_by,omitempty"`
+	Meaning         string          `json:"meaning,omitempty"`
+	Avoid           []string        `json:"avoid,omitempty"`
+	NegativeExample string          `json:"negative_example,omitempty"`
+	Shareable       bool            `json:"shareable,omitempty"`
+	Key             string          `json:"key,omitempty"`
+	Evidence        []StyleEvidence `json:"evidence,omitempty"`
+	Confidence      float64         `json:"confidence,omitempty"`
+	UpdatedAt       time.Time       `json:"updated_at,omitempty"`
 }
 
 type StyleManager struct {

@@ -62,6 +62,10 @@ func (t *GetMemoryContextTool) Execute(ctx context.Context, turn tools.TurnView,
 		query = turn.Message()
 	}
 
+	if turn.GroupID() > 0 {
+		text, _ := service.GroupMemoryContext(turn.UserID(), turn.SessionID(), query)
+		return tools.ToolResult{Content: text}, nil
+	}
 	promptMemory := service.BuildPromptMemory(turn.UserID(), turn.SessionID(), query)
 	content := service.FormatPromptMemory(promptMemory)
 	if strings.TrimSpace(content) == "" {

@@ -14,10 +14,13 @@ import (
 
 // Evidence is attached to an actual user turn, never a rolling summary or draft.
 type StyleEvidence struct {
-	TurnID string    `json:"turn_id"`
-	Kind   string    `json:"kind"`
-	Quote  string    `json:"quote"`
-	At     time.Time `json:"at"`
+	MessageID int64     `json:"message_id,omitempty"`
+	AuthorID  int64     `json:"author_id,omitempty"`
+	GroupID   int64     `json:"group_id,omitempty"`
+	TurnID    string    `json:"turn_id"`
+	Kind      string    `json:"kind"`
+	Quote     string    `json:"quote"`
+	At        time.Time `json:"at"`
 }
 
 type StyleUsage struct {
@@ -35,15 +38,23 @@ type StyleRevision struct{ Scope, Epoch uint64 }
 
 // StyleSignal is validated against the real input by the service before commit.
 type StyleSignal struct {
-	Kind       string   `json:"kind"`
-	Key        string   `json:"key"`
-	Dimension  string   `json:"dimension"`
-	Rule       string   `json:"rule"`
-	Example    string   `json:"example,omitempty"`
-	Cues       []string `json:"cues,omitempty"`
-	Source     string   `json:"source"`
-	Confidence float64  `json:"confidence"`
-	TargetIDs  []string `json:"target_ids,omitempty"`
+	EvidenceTurnID  string   `json:"-"`
+	MessageID       int64    `json:"message_id,omitempty"`
+	AuthorID        int64    `json:"author_id,omitempty"`
+	GroupID         int64    `json:"group_id,omitempty"`
+	Meaning         string   `json:"meaning,omitempty"`
+	Avoid           []string `json:"avoid,omitempty"`
+	NegativeExample string   `json:"negative_example,omitempty"`
+	Shareable       bool     `json:"shareable,omitempty"`
+	Kind            string   `json:"kind"`
+	Key             string   `json:"key"`
+	Dimension       string   `json:"dimension"`
+	Rule            string   `json:"rule"`
+	Example         string   `json:"example,omitempty"`
+	Cues            []string `json:"cues,omitempty"`
+	Source          string   `json:"source"`
+	Confidence      float64  `json:"confidence"`
+	TargetIDs       []string `json:"target_ids,omitempty"`
 }
 
 func styleScope(item LearnedStyle) string {
@@ -62,6 +73,7 @@ func (sm *StyleManager) bumpLocked(scope LearnedStyle) {
 }
 
 func cloneStyle(item LearnedStyle) LearnedStyle {
+	item.Avoid = append([]string(nil), item.Avoid...)
 	item.Cues = append([]string(nil), item.Cues...)
 	item.Evidence = append([]StyleEvidence(nil), item.Evidence...)
 	return item
@@ -194,7 +206,7 @@ func (sm *StyleManager) ApplySignals(character string, userID int64, sessionID, 
 				item := &sm.styles[i]
 				if sameStyleScope(*item, scope) && containsStyleID(signal.TargetIDs, item.ID) && (item.Status == "active" || item.Status == "candidate") {
 					item.Status, item.RejectedBy, item.UpdatedAt = "rejected", signal.Source, time.Now()
-					item.Evidence = appendEvidence(item.Evidence, StyleEvidence{turnID, signal.Kind, signal.Source, time.Now()})
+					item.Evidence = appendEvidence(item.Evidence, signalEvidence(turnID, signal))
 				}
 			}
 			// A negative can also teach a scoped avoidance rule, including when
@@ -229,7 +241,7 @@ func (sm *StyleManager) ApplySignals(character string, userID int64, sessionID, 
 				if existing.SourceKind != "observation" {
 					continue
 				}
-				existing.Evidence = appendEvidence(existing.Evidence, StyleEvidence{turnID, signal.Kind, signal.Source, time.Now()})
+				existing.Evidence = appendEvidence(existing.Evidence, signalEvidence(turnID, signal))
 				existing.Confidence = (existing.Confidence + signal.Confidence) / 2
 				existing.UpdatedAt = time.Now()
 				if len(existing.Evidence) >= minObservations {
@@ -240,7 +252,7 @@ func (sm *StyleManager) ApplySignals(character string, userID int64, sessionID, 
 			// A new explicit rule gets its own version. Endorsements of the same
 			// rule add evidence instead of replacing unrelated examples.
 			if signal.Kind == "positive" && existing.Rule == signal.Rule {
-				existing.Evidence = appendEvidence(existing.Evidence, StyleEvidence{turnID, signal.Kind, signal.Source, time.Now()})
+				existing.Evidence = appendEvidence(existing.Evidence, signalEvidence(turnID, signal))
 				existing.Status, existing.SourceKind, existing.UpdatedAt = "active", "positive_feedback", time.Now()
 				continue
 			}
@@ -268,7 +280,9 @@ func (sm *StyleManager) ApplySignals(character string, userID int64, sessionID, 
 		if signal.Kind == "positive" {
 			item.SourceKind = "positive_feedback"
 		}
-		item.Evidence = []StyleEvidence{{turnID, signal.Kind, signal.Source, time.Now()}}
+		item.Meaning, item.NegativeExample, item.Shareable = signal.Meaning, signal.NegativeExample, signal.Shareable
+		item.Avoid = append([]string(nil), signal.Avoid...)
+		item.Evidence = []StyleEvidence{signalEvidence(turnID, signal)}
 		sm.styles = append(sm.styles, item)
 	}
 	p.Turns = append(p.Turns, turnID)

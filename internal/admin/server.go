@@ -239,8 +239,7 @@ func Start(ctx context.Context, reloadRuntimeConfig func() error, persistence *s
 		loginLimiter:        newLoginLimiter(),
 		persistence:         persistence,
 	}
-	status := persistence.Status()
-	if transferManager, err := storage.NewTransferManager(status.DataDir, status.DatabasePath, status.BackupDirectory); err != nil {
+	if transferManager, err := storage.NewRuntimeTransferManager(persistence); err != nil {
 		utils.Error("initialize transfer manager failed: %v", err)
 	} else {
 		s.transfers = transferManager
@@ -349,6 +348,14 @@ func (s *server) routes() *gin.Engine {
 		adminGroup.GET("/state/:kind/:id", s.handleStateDetail)
 		adminGroup.GET("/sessions/:id", s.handleSessionSummary)
 		adminGroup.GET("/sessions/:id/messages", s.handleConversationMessages)
+		adminGroup.GET("/sessions/:id/observations", s.handleGroupObservations)
+		adminGroup.GET("/sessions/:id/requests", s.handleSessionRequests)
+		adminGroup.GET("/sessions/:id/requests/:request", s.handleSessionRequest)
+		adminGroup.GET("/group-config", s.handleGroupConfig)
+		adminGroup.PUT("/group-config", s.handlePutGroupConfig)
+		adminGroup.GET("/learning/styles", s.handleStyles)
+		adminGroup.GET("/learning/personality", s.handlePersonality)
+		adminGroup.PUT("/learning/personality/:id", s.handlePersonalityStatus)
 		adminGroup.POST("/state/deliveries/rebuild", s.handleRebuildDeliveries)
 		adminGroup.GET("/persistence", s.handlePersistence)
 		adminGroup.POST("/persistence/backup", s.handleSQLiteBackup)
@@ -390,8 +397,7 @@ func (s *server) transferManager() (*storage.TransferManager, error) {
 	if s.transfers != nil {
 		return s.transfers, nil
 	}
-	status := s.persistence.Status()
-	manager, err := storage.NewTransferManager(status.DataDir, status.DatabasePath, status.BackupDirectory)
+	manager, err := storage.NewRuntimeTransferManager(s.persistence)
 	if err != nil {
 		return nil, err
 	}
@@ -480,6 +486,11 @@ func (s *server) handleDownloadTransfer(c *gin.Context) {
 	manager, err := s.transferManager()
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	if data, name, ok := manager.DownloadData(c.Param("id")); ok {
+		c.Header("Content-Disposition", `attachment; filename="`+name+`"`)
+		c.Data(200, "application/zip", data)
 		return
 	}
 	archivePath, ok := manager.DownloadPath(c.Param("id"))
@@ -840,6 +851,10 @@ func (s *server) handleAffection(c *gin.Context) {
 }
 
 func (s *server) handleLogFiles(c *gin.Context) {
+	if s.persistence != nil && s.persistence.Database() != nil {
+		c.JSON(200, gin.H{"files": []logFileInfo{{Name: "application"}, {Name: "ai_raw"}}})
+		return
+	}
 	setNoCacheHeaders(c)
 
 	logFiles, err := listLogFiles(currentLogDir())
@@ -851,6 +866,10 @@ func (s *server) handleLogFiles(c *gin.Context) {
 }
 
 func (s *server) handleLogContent(c *gin.Context) {
+	if s.persistence != nil && s.persistence.Database() != nil {
+		s.sqliteLogContent(c, false)
+		return
+	}
 	setNoCacheHeaders(c)
 
 	filename := strings.TrimSpace(c.Query("file"))
@@ -892,6 +911,10 @@ func (s *server) handleLogContent(c *gin.Context) {
 }
 
 func (s *server) handleLogStream(c *gin.Context) {
+	if s.persistence != nil && s.persistence.Database() != nil {
+		s.sqliteLogContent(c, true)
+		return
+	}
 	setNoCacheHeaders(c)
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Connection", "keep-alive")

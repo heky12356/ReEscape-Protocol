@@ -17,6 +17,8 @@ vi.mock("../api/adminApi", () => ({
     getStateDetail: vi.fn(),
     getSessionSummary: vi.fn(),
     getConversationMessages: vi.fn(),
+ getSessionRequests: vi.fn(),
+ getSessionRequest: vi.fn(),
   },
 }));
 const record = (id, extra = {}) => ({
@@ -44,7 +46,8 @@ beforeEach(() => {
     schemaVersion: 4,
     capabilities: ["state_query", "conversation_query"],
   });
-  adminApi.getState.mockResolvedValue(page());
+  adminApi.getSessionRequests.mockResolvedValue({requests:[],nextBefore:0});
+ adminApi.getState.mockResolvedValue(page());
   adminApi.getSessionSummary.mockImplementation(async (id) => record(id));
   adminApi.getConversationMessages.mockResolvedValue({ messages: [] });
 });

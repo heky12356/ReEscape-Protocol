@@ -22,6 +22,7 @@ export default defineConfig({
             { text: '运维与数据查询', link: '/operations' },
             { text: '事件实时诊断', link: '/operations#事件实时诊断' },
             { text: '数据运维', link: '/operations#webui-数据运维' },
+            { text: '群聊与人格学习', link: '/group-chat' },
             { text: '架构概览', link: '/architecture' }
           ]
         },

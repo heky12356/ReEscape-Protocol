@@ -53,6 +53,14 @@ export function logoutAdmin() {
 }
 
 export const adminApi = {
+ getGroupObservations(id,after=0,options={}){return fetchJSON(`/api/admin/sessions/${encodeURIComponent(id)}/observations?after=${after}`,{cache:"no-store",...options})},
+  getGroupConfig(options = {}) { return fetchJSON('/api/admin/group-config', { cache: 'no-store', ...options }); },
+  saveGroupConfig(config) { return fetchJSON('/api/admin/group-config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config) }); },
+  getLearnedStyles(options = {}) { return fetchJSON('/api/admin/learning/styles', { cache: 'no-store', ...options }); },
+  getPersonalityChanges(options = {}) { return fetchJSON('/api/admin/learning/personality', { cache: 'no-store', ...options }); },
+  setPersonalityStatus(id, status) { return fetchJSON(`/api/admin/learning/personality/${encodeURIComponent(id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); },
+  getSessionRequests(id, filters = {}, options = {}) { return fetchJSON(`/api/admin/sessions/${encodeURIComponent(id)}/requests${queryString(filters)}`, { cache: 'no-store', ...options }); },
+  getSessionRequest(id, request, options = {}) { return fetchJSON(`/api/admin/sessions/${encodeURIComponent(id)}/requests/${encodeURIComponent(request)}`, { cache: 'no-store', ...options }); },
   getTransfers(options = {}) {
     return fetchJSON("/api/admin/transfers", { cache: "no-store", ...options });
   },

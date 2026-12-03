@@ -58,7 +58,7 @@ it("shows file scope and offline restore instructions without a live restore con
 it("shows SQLite-specific scope and backup action", () => {
   transfers.overview.backend = "sqlite";
   render(<DataOperationsPage />);
-  expect(screen.getByText(/不能用 ZIP 代替数据库备份/)).toBeInTheDocument();
+  expect(screen.getByText(/导出完整 SQLite 数据库/)).toBeInTheDocument();
   expect(screen.getByText(/restore-sqlite --data-dir/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "创建 SQLite 备份" }));
   expect(transfers.run).toHaveBeenCalledWith("sqlite_backup", null);

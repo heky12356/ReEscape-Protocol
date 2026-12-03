@@ -58,6 +58,9 @@ func AutomaticMemoryContext(userID int64, sessionID, current string) string {
 }
 
 func AutomaticMemoryContextWithStyles(userID int64, sessionID, current string) (string, []string) {
+	if strings.HasPrefix(sessionID, "group:") {
+		return GroupMemoryContext(userID, sessionID, current)
+	}
 	var usedStyleIDs []string
 	cfg := config.GetConfig()
 	query := contextualMemoryQuery(current, state.GetManager().GetConversation(sessionID))
@@ -105,6 +108,16 @@ func AutomaticMemoryContextWithStyles(userID int64, sessionID, current string) (
 			}
 			data, _ := json.Marshal(refs)
 			parts = append(parts, "习得表达："+string(data))
+		}
+	}
+	if cfg.GroupChat.ShareExpressions && cfg.EnableStyleLearning && cfg.GroupChat.UseExpressions {
+		shared := memory.GetStyleManager().RecallGroup(cfg.Character, sessionID, query, true, 3)
+		if len(shared) > 0 {
+			data, _ := json.Marshal(expressionReferences(shared))
+			parts = append(parts, "可迁移表达："+string(data))
+			for _, s := range shared {
+				usedStyleIDs = append(usedStyleIDs, s.ID)
+			}
 		}
 	}
 	if cfg.EnableEmotionalMemory {

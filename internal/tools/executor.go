@@ -62,7 +62,11 @@ func (e *Executor) Execute(ctx context.Context, turn TurnView, call openai.ToolC
 		metadata.Origin = source
 	}
 
-	if err := e.policy.Check(tool); err != nil {
+	policy := e.policy
+	if turn != nil {
+		policy.SessionID = turn.SessionID()
+	}
+	if err := policy.Check(tool); err != nil {
 		result.Error = err.Error()
 		result.Content = result.Error
 		result.Denied = true

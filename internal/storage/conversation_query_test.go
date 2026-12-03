@@ -101,7 +101,7 @@ func TestConversationMigrationBackfillsExistingSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Recreate precisely the pre-v4 schema. Existing facts must survive upgrade.
-	for _, statement := range []string{"DROP TABLE conversation_messages", "DROP TABLE conversation_revisions", "DELETE FROM schema_migrations WHERE version=4"} {
+	for _, statement := range []string{"DROP TABLE conversation_messages", "DROP TABLE conversation_revisions", "DELETE FROM schema_migrations WHERE version>=4"} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)
 		}
@@ -146,7 +146,7 @@ func TestConversationMigrationFailureRollsBack(t *testing.T) {
 	db := p.Database()
 	for _, statement := range []string{
 		"DROP TABLE conversation_messages", "DROP TABLE conversation_revisions",
-		"DELETE FROM schema_migrations WHERE version=4",
+		"DELETE FROM schema_migrations WHERE version>=4",
 		`INSERT INTO sessions(id,user_id,updated_at,payload_json,summary_json) VALUES('bad',42,'2026-01-01T00:00:00Z','{"conversation":"invalid"}','{}')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {

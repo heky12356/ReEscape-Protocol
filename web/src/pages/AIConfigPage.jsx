@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { GroupSettings } from "../components/GroupSettings";
 import { Panel } from "../components/common/Panel";
 import { InputField, SelectField } from "../components/common/FormField";
 
@@ -392,6 +393,7 @@ export function AIConfigPage({ panel }) {
           />
         </div>
       </Panel>
+      <GroupSettings />
     </div>
   );
 }

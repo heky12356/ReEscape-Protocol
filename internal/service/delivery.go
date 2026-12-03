@@ -43,6 +43,7 @@ const (
 )
 
 type DeliveryItemResult struct {
+	Content     string
 	Index       int
 	Kind        string
 	Status      DeliveryStatus
@@ -78,6 +79,7 @@ type DeliveryResult struct {
 }
 
 type DeliveryRequest struct {
+	GroupID      int64
 	TurnID       string
 	SourceTurnID string
 	SessionID    string
@@ -263,7 +265,11 @@ func DeliverReply(ctx context.Context, conn *websocket.Conn, request DeliveryReq
 		}
 	}()
 	for i, item := range items {
-		result.Items[i] = DeliveryItemResult{Index: item.Index, Kind: item.Kind, Status: DeliveryPending, AssetID: item.AssetID}
+		content := item.Content
+		if item.Kind == "image" {
+			content = "[图片]"
+		}
+		result.Items[i] = DeliveryItemResult{Index: item.Index, Kind: item.Kind, Status: DeliveryPending, AssetID: item.AssetID, Content: content}
 	}
 	if len(items) == 0 {
 		result.Status = DeliveryResultEmpty
@@ -312,8 +318,14 @@ func DeliverReply(ctx context.Context, conn *websocket.Conn, request DeliveryReq
 			oneBotText = fmt.Sprintf("[CQ:image,file=%s]", fileValue)
 		}
 		var writtenAt time.Time
-		messageID, err := sendDeliveryItemWithOptions(ctx, conn, request.UserID, oneBotText, connect.APIWriteOptions{
+		messageID, err := sendTargetDeliveryItem(ctx, conn, request.UserID, request.GroupID, oneBotText, connect.APIWriteOptions{
 			Guard: func(write func() error) error {
+				if request.GroupID > 0 {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					return write()
+				}
 				return state.GetManager().WriteUserReply(ctx, request.SessionID, request.UserRevision, func() error {
 					if request.Proactive && state.GetManager().HasPendingOrRunningUserTurn(request.SessionID) {
 						return context.Canceled
@@ -365,6 +377,10 @@ func sendDeliveryItem(ctx context.Context, conn *websocket.Conn, userID int64, m
 }
 
 func sendDeliveryItemWithOptions(ctx context.Context, conn *websocket.Conn, userID int64, message string, options connect.APIWriteOptions) (int64, error) {
+	return sendTargetDeliveryItem(ctx, conn, userID, 0, message, options)
+}
+
+func sendTargetDeliveryItem(ctx context.Context, conn *websocket.Conn, userID, groupID int64, message string, options connect.APIWriteOptions) (int64, error) {
 	if err := contextErr(ctx); err != nil {
 		return 0, err
 	}
@@ -376,11 +392,17 @@ func sendDeliveryItemWithOptions(ctx context.Context, conn *websocket.Conn, user
 			onWritten()
 		}
 	}
-	resp, err := connect.CallAPIContext(ctx, conn, "send_private_msg", model.UserMessageParams{User_id: userID, Message: message}, options)
+	action := "send_private_msg"
+	var params any = model.UserMessageParams{User_id: userID, Message: message}
+	if groupID > 0 {
+		action = "send_group_msg"
+		params = map[string]any{"group_id": groupID, "message": message}
+	}
+	resp, err := connect.CallAPIContext(ctx, conn, action, params, options)
 	if err != nil {
 		// A missing receipt does not undo a successful handoff. An explicit
 		// OneBot rejection still counts as failure and is reported normally.
-		if written && resp.Status == "" && resp.RetCode == 0 {
+		if groupID == 0 && written && resp.Status == "" && resp.RetCode == 0 {
 			utils.Warn("message submitted to OneBot, receipt unavailable: %v", err)
 			return 0, nil
 		}

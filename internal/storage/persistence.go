@@ -14,7 +14,7 @@ import (
 )
 
 // BackendKind identifies the persistent storage implementation selected for the
-// process. File snapshots remain the default; SQLite is selected explicitly.
+// process. The bot selects SQLite; file mode remains for legacy offline tools.
 type BackendKind string
 
 const (
@@ -222,7 +222,7 @@ func (p *Persistence) Info(ctx context.Context) (PersistenceInfo, error) {
 		}
 		info.ReadModels = append(info.ReadModels, ReadModelCapability{Kind: kind, Filters: filters, RefreshedAt: refreshed[kind]})
 	}
-	info.Capabilities = append(info.Capabilities, "state_query", "state_detail", "conversation_query", "delivery_projection_rebuild", "sqlite_backup", "offline_sqlite_restore")
+	info.Capabilities = append(info.Capabilities, "state_query", "state_detail", "conversation_query", "delivery_projection_rebuild", "sqlite_backup", "offline_sqlite_restore", "request_query", "group_observation_query", "group_learning")
 	return info, tx.Commit()
 }
 

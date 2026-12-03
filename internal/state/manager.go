@@ -155,7 +155,7 @@ func GetManager() *StateManager {
 // BuildSessionID 为私聊/群聊用户构造稳定的 session id。
 func BuildSessionID(userID, groupID int64, chatType int) string {
 	if chatType == 0 {
-		return fmt.Sprintf("group:%d:user:%d", groupID, userID)
+		return GroupSessionID(groupID)
 	}
 	return PrivateSessionID(userID)
 }

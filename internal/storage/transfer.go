@@ -76,9 +76,10 @@ type transferFile struct {
 }
 
 type TransferManager struct {
-	root      string
-	exportDir string
-	importDir string
+	persistence *Persistence
+	root        string
+	exportDir   string
+	importDir   string
 
 	mu             sync.RWMutex
 	jobs           map[string]*TransferJob
@@ -125,6 +126,9 @@ func NewTransferManager(dataDir string, protectedPaths ...string) (*TransferMana
 func (m *TransferManager) StartExport() (TransferJob, error) {
 	if m == nil {
 		return TransferJob{}, errors.New("transfer manager is not configured")
+	}
+	if m.persistence != nil {
+		return m.StartSQLiteBackup(m.persistence)
 	}
 	job, err := m.newJob("export")
 	if err != nil {
@@ -232,6 +236,11 @@ func (m *TransferManager) newJob(kind string) (TransferJob, error) {
 	}
 	m.jobs[job.ID] = job
 	m.activeID = job.ID
+	if err := m.persistJobLocked(job); err != nil {
+		delete(m.jobs, job.ID)
+		m.activeID = ""
+		return TransferJob{}, err
+	}
 	m.workers.Add(1)
 	return *job, nil
 }
@@ -253,6 +262,7 @@ func (m *TransferManager) Close() {
 	m.cancel()
 	m.mu.Unlock()
 	m.workers.Wait()
+	m.cleanupTemporaryDirs()
 }
 
 type TransferOverview struct {
@@ -289,6 +299,11 @@ func (m *TransferManager) Overview() TransferOverview {
 	return result
 }
 func (m *TransferManager) downloadable(job *TransferJob) bool {
+	if m.persistence != nil && strings.HasPrefix(job.Artifact, "sqlite-blob:") {
+		var exists bool
+		_ = m.persistence.database.QueryRow("SELECT EXISTS(SELECT 1 FROM binary_outputs WHERE name=?)", strings.TrimPrefix(job.Artifact, "sqlite-blob:")).Scan(&exists)
+		return job.Status == TransferCompleted && exists
+	}
 	if (job.Kind != "export" && job.Kind != "sqlite_backup") || job.Status != TransferCompleted || job.Artifact == "" {
 		return false
 	}
@@ -312,6 +327,11 @@ func (m *TransferManager) updateJob(id string, update func(*TransferJob)) {
 	if job := m.jobs[id]; job != nil {
 		update(job)
 		job.UpdatedAt = time.Now().UTC()
+		if err := m.persistJobLocked(job); err != nil {
+			job.Status = TransferFailed
+			job.Stage = "failed"
+			job.Error = "persist transfer job: " + err.Error()
+		}
 	}
 }
 
@@ -367,6 +387,13 @@ func (m *TransferManager) runImport(id, archivePath string) {
 		m.failJob(id, err)
 		return
 	}
+	if m.persistence != nil {
+		if err := m.storeUpload(id, archivePath); err != nil {
+			m.failJob(id, err)
+			return
+		}
+		archivePath = "sqlite-blob:transfer:" + id
+	}
 	now := time.Now().UTC()
 	m.updateJob(id, func(job *TransferJob) {
 		job.Status = TransferCompleted
@@ -374,6 +401,9 @@ func (m *TransferManager) runImport(id, archivePath string) {
 		job.Report = report
 		job.Artifact = archivePath
 		job.NextAction = "stop the bot and wait for its final flush; use datactl restore-files --archive <DATA_DIR>/imports/.upload-" + id + ".zip with the configured data/sqlite/backup paths for file data only; use restore-sqlite for SQLite"
+		if m.persistence != nil {
+			job.NextAction = "download the validated archive, stop the bot, then use datactl restore-files; no live data was modified"
+		}
 		job.CompletedAt = &now
 	})
 }

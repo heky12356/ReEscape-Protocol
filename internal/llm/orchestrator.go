@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -77,8 +78,26 @@ func (o *Orchestrator) Complete(ctx context.Context, task Task, request openai.C
 		request.Model = o.Model(task)
 	}
 	requestID := utils.NewRequestID("model")
+	// Match provider defaults before recording the actual request body.
+	if request.MaxTokens == 0 {
+		request.MaxTokens = config.GetConfig().AiMaxTokens
+	}
+	if request.Temperature == 0 {
+		request.Temperature = config.GetConfig().AiTemperature
+	}
+	if request.TopP == 0 {
+		request.TopP = config.GetConfig().AiTopP
+	}
+	request.Stream = false
 	for _, provider := range o.providers {
+		finish, auditErr := beginAudit(ctx, requestID, task, provider.Name(), request)
+		if auditErr != nil {
+			return Result{}, fmt.Errorf("persist LLM request: %w", auditErr)
+		}
 		response, err := completeWithCancellation(ctx, provider, request)
+		if saveErr := finish(response, err); saveErr != nil {
+			err = errors.Join(err, fmt.Errorf("persist LLM response: %w", saveErr))
+		}
 		if err != nil {
 			snapshot := NewFailureSnapshot(task, provider.Name(), request.Model, requestID, request, err)
 			return Result{Task: task, Provider: provider.Name(), Model: request.Model, RequestID: requestID, Failure: &snapshot}, err

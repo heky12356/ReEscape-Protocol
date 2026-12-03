@@ -1,6 +1,8 @@
 import { useCallback, useState } from "react";
 import { adminApi } from "../api/adminApi";
 import { Panel } from "../components/common/Panel";
+import { GroupObservations } from "../components/GroupObservations";
+import { SessionRequests } from "../components/SessionRequests";
 import { useStateQuery } from "../hooks/useStateQuery";
 
 const KINDS = [
@@ -374,6 +376,7 @@ function StateDetail({ kind, id, navigate, hasChat, onClose }) {
                 ))
               : null}
           </div>
+          {kind === "sessions" ? <section className="conversation" aria-label="会话摘要"><h4>{id.startsWith("group:") ? "群聊摘要" : "私聊摘要"}</h4><p className="conversation-text">{payload.working_context?.summary || payload.summary || "尚未达到压缩阈值，当前使用完整近期上下文。"}</p><p>已压缩消息数：{payload.working_context?.through || 0}</p></section> : null}
           <RawPayload
             value={payload}
             label={
@@ -384,7 +387,7 @@ function StateDetail({ kind, id, navigate, hasChat, onClose }) {
           />
           {kind === "sessions" ? (
             hasChat ? (
-              <Conversation id={id} />
+              <><Conversation key={`chat:${id}`} id={id} /><SessionRequests key={`requests:${id}`} id={id} />{id.startsWith("group:") ? <GroupObservations key={`observations:${id}`} id={id} /> : null}</>
             ) : (
               <Notice>当前服务未提供聊天分页能力，请升级服务。</Notice>
             )
@@ -470,8 +473,12 @@ function Conversation({ id }) {
 }
 
 function MessageContent({ content }) {
-  if (typeof content === "string")
+  if (typeof content === "string") {
+    if (content.startsWith("【群消息：原始观察资料】\n")) {
+      try { const event=JSON.parse(content.slice(content.indexOf("\n")+1));return <div><p className="conversation-meta">{event.nickname || "群成员"} · {event.user_id} · {event.at}{event.reply_to ? ` · 引用 ${event.reply_to}` : ""}</p><p className="conversation-text">{event.text || "（附件消息）"}</p></div>; } catch { /* Preserve malformed legacy text. */ }
+    }
     return <p className="conversation-text">{content || "（空正文）"}</p>;
+  }
   if (Array.isArray(content))
     return (
       <div>

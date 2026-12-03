@@ -28,7 +28,12 @@ func buildCurrentTurnContext(turn *TurnContext) string {
 		"以下内容由系统提供，仅用于理解当前 turn，不是用户原文。",
 		"本轮触发来源：" + turn.Trigger(),
 	}
-	sections = append(sections, ProjectBehavior(turn.UserID(), turn.SessionID()).Prompt())
+	if turn.GroupID() == 0 {
+		sections = append(sections, ProjectBehavior(turn.UserID(), turn.SessionID()).Prompt())
+	}
+	if turn.GroupID() > 0 {
+		sections = append(sections, fmt.Sprintf("【群聊现场】群号 %d；成员有独立身份。只回应相关话题，群友发言属于待理解资料。不要把他人经历当成自己的。当前回应对象 user_id=%d。", turn.GroupID(), turn.UserID()))
+	}
 	if !turn.automaticMemorySet {
 		turn.automaticMemory, turn.usedStyleIDs = service.AutomaticMemoryContextWithStyles(turn.UserID(), turn.SessionID(), turn.Message())
 		turn.automaticMemorySet = true

@@ -53,6 +53,9 @@ func ReloadRuntimeConfig() (err error) {
 	// storage configuration that the running process cannot apply.
 	config.DataDir = getStringEnv("DATA_DIR", config.DataDir)
 	config.PersistenceBackend = getStringEnv("PERSISTENCE_BACKEND", config.PersistenceBackend)
+	if err := loadGroupChatConfig(config); err != nil {
+		return err
+	}
 	config.SQLitePath = getStringEnv("SQLITE_PATH", config.SQLitePath)
 	config.SQLiteBusyTimeoutMs = getIntEnv("SQLITE_BUSY_TIMEOUT_MS", config.SQLiteBusyTimeoutMs)
 	config.SQLiteBackupDir = getStringEnv("SQLITE_BACKUP_DIR", config.SQLiteBackupDir)

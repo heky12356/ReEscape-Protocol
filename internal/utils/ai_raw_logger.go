@@ -43,7 +43,7 @@ func ConfigureAIRawLogger(enabled bool, logDir string) error {
 		defaultAIRawLogger.currentDate = ""
 	}
 
-	if !enabled {
+	if !enabled || runtimeLogTargetValue.Load() != nil {
 		return nil
 	}
 
@@ -73,6 +73,16 @@ func (l *aiRawLogger) write(entry AIRawLogEntry) {
 	defer l.mu.Unlock()
 
 	if !l.enabled {
+		return
+	}
+	if runtimeLogTargetValue.Load() != nil {
+		data, err := json.Marshal(entry)
+		if err == nil {
+			err = persistRuntimeLog("ai_raw", string(data))
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "persist ai raw log failed: %v\n", err)
+		}
 		return
 	}
 

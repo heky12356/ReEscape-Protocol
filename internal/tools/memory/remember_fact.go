@@ -135,10 +135,10 @@ func (t *RememberFactTool) Execute(ctx context.Context, turn tools.TurnView, inp
 		ExpiresAt:     expiresAt,
 	}
 	domainmemory.GetFactManager().UpsertFacts(turn.UserID(), turn.SessionID(), []domainmemory.FactMemory{fact})
-	if args.Predicate == "likes" {
+	if turn.GroupID() == 0 && args.Predicate == "likes" {
 		domainmemory.GetProfileManager().ApplyPatch(turn.UserID(), domainmemory.ProfilePatch{Likes: []string{args.Object}})
 	}
-	if args.Predicate == "dislikes" {
+	if turn.GroupID() == 0 && args.Predicate == "dislikes" {
 		domainmemory.GetProfileManager().ApplyPatch(turn.UserID(), domainmemory.ProfilePatch{Dislikes: []string{args.Object}})
 	}
 

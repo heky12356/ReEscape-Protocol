@@ -68,16 +68,16 @@ ADMIN_COOKIE_SECURE=true
 ## 持久化配置与重启
 
 ```env
-PERSISTENCE_BACKEND=file
+PERSISTENCE_BACKEND=sqlite
 DATA_DIR=./data
 SQLITE_PATH=./data/runtime.sqlite
 SQLITE_BACKUP_DIR=./data/backups
 SQLITE_BUSY_TIMEOUT_MS=5000
 ```
 
-`file` 为默认后端；显式选择 `sqlite` 后使用 SQLite 快照、事件和可查询读模型。这些存储配置在启动时建立活动 Store。运行时尝试修改上述任一设置会拒绝本次重载，并提示需要进程重启；旧配置、配置版本、活动 Store 和重载 callback 保持不变。原有自定义 SQLite 路径不会被无关重载重置。
+机器人运行时固定使用 SQLite，旧配置中的 file 选择在启动时升级为 sqlite。数据库路径、数据目录和超时在启动时建立活动 Store，修改这些设置需要重启；运行时尝试切换后端会拒绝重载。
 
-修改部署配置后，应先确认数据迁移与备份方案，再重启进程；切换后端不会自动迁移原有 JSON。现有数据通过离线 `datactl migrate-json` 显式迁移到不存在的新库；不要直接修改后端设置来代替迁移。
+启动时自动导入 DATA_DIR 中已知的旧 JSON 快照（数据库已存在的同名记录优先），保留原文件供核对，之后仅写数据库。需要显式创建新库的离线迁移仍可使用 `datactl migrate-json`。群观察、学习和人格范围由控制台设置保存到 `GROUP_CHAT_CONFIG`，详见[群聊与人格学习](./group-chat.md)。
 
 `SQLITE_BACKUP_DIR` 用于异步整库备份产物；普通 ZIP 导出不包含该目录。数据库路径无论在 DATA_DIR 内外，均通过独立锁保护；DATA_DIR 也有运行锁。运行中的机器人会拒绝离线迁移或恢复，最后刷盘和数据库关闭后才释放锁。
 

@@ -44,7 +44,7 @@ func TestSQLiteBackupIncludesWALAndRestoresOffline(t *testing.T) {
 	}
 	backup := filepath.Join(t.TempDir(), "copy with # spaces.sqlite")
 	report, err := p.BackupSQLite(ctx, backup)
-	if err != nil || report.SchemaVersion != 4 || report.Events != 1 || report.Snapshots != 1 || report.SHA256 == "" {
+	if err != nil || report.SchemaVersion != 5 || report.Events != 1 || report.Snapshots != 1 || report.SHA256 == "" {
 		t.Fatalf("backup: %+v %v", report, err)
 	}
 	if _, err := p.BackupSQLite(ctx, backup); err == nil {
@@ -195,7 +195,7 @@ func TestRestoreUpgradesPrivateLegacyCandidateOnly(t *testing.T) {
 	}
 	options := PersistenceOptions{DataDir: t.TempDir()}
 	report, err := RestoreSQLiteOffline(ctx, options, source)
-	if err != nil || report.SchemaVersion != 4 {
+	if err != nil || report.SchemaVersion != 5 {
 		t.Fatalf("upgraded restore: %+v %v", report, err)
 	}
 	after, err := os.ReadFile(source)

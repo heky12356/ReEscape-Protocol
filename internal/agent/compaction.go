@@ -32,39 +32,17 @@ func requestContextBudget() contextBudget {
 
 // Conservative, provider-independent estimate; model-specific tokenizers can be
 // substituted later. Non-ASCII gets two tokens/rune; images reserve 2048 each.
-func estimateTextTokens(text string) int {
-	ascii, other := 0, 0
-	for _, r := range text {
-		if r < 128 {
-			ascii++
-		} else {
-			other++
-		}
-	}
-	return (ascii+2)/3 + 2*other
-}
-
+func estimateTextTokens(text string) int { return llm.EstimateTextTokens(text) }
 func estimateRequestTokens(messages []openai.ChatCompletionMessage, definitions []openai.Tool) int {
-	data, _ := json.Marshal(definitions)
-	total := 16 + estimateTextTokens(string(data))
-	for _, msg := range messages {
-		total += 8 + estimateTextTokens(msg.Content) + estimateTextTokens(msg.Name)
-		calls, _ := json.Marshal(msg.ToolCalls)
-		total += estimateTextTokens(string(calls))
-		for _, part := range msg.MultiContent {
-			if part.Type == openai.ChatMessagePartTypeImageURL {
-				total += 2048
-			} else {
-				total += estimateTextTokens(part.Text)
-			}
-		}
-	}
-	return total
+	return llm.EstimateRequestTokens(messages, definitions)
 }
 
 func (r *Runtime) prepareMessages(ctx context.Context, turn *TurnContext, definitions []openai.Tool) ([]openai.ChatCompletionMessage, error) {
 	sm := state.GetManager()
 	history, checkpoint := sm.WorkingHistory(turn.SessionID())
+	if turn.frozenHistory != nil {
+		history = append([]openai.ChatCompletionMessage(nil), turn.frozenHistory...)
+	}
 	history, _ = selectConversationBeforeTurn(history, turn)
 	if checkpoint.Through < 0 || checkpoint.Through > len(history) {
 		return nil, fmt.Errorf("invalid working-context cursor")

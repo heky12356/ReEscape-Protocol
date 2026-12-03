@@ -8,6 +8,7 @@ import (
 	"project-yume/internal/admin"
 	"project-yume/internal/agent"
 	"project-yume/internal/aifunction"
+	"project-yume/internal/assets"
 	"project-yume/internal/config"
 	"project-yume/internal/connect"
 	"project-yume/internal/domain/affection"
@@ -36,6 +37,7 @@ type Components struct {
 	EventHooks       *eventlog.Dispatcher
 	FlushWorker      *storage.FlushWorker
 	Persistence      *storage.Persistence
+	Groups           *GroupChatManager
 }
 
 func Bootstrap(ctx context.Context) (*Components, error) {
@@ -86,7 +88,35 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 		return nil, fmt.Errorf("open persistence backend: %w", err)
 	}
 	components.Persistence = persistence
+	success := false
+	defer func() {
+		if !success {
+			llm.SetAuditDatabase(nil)
+			utils.SetRuntimeLogSink(nil)
+			assets.SetDatabase(nil)
+			_ = persistence.Close()
+		}
+	}()
+	if err := persistence.ImportLegacySnapshots(ctx); err != nil {
+		_ = persistence.Close()
+		return nil, fmt.Errorf("import legacy JSON: %w", err)
+	}
+	if err := persistence.ImportLegacyEvents(ctx); err != nil {
+		return nil, fmt.Errorf("import legacy events: %w", err)
+	}
+	assets.SetDatabase(persistence.Database())
+	llm.SetAuditDatabase(persistence.Database())
+	utils.SetRuntimeLogSink(func(kind, payload string) error {
+		_, err := persistence.Database().Exec("INSERT INTO runtime_logs(created_at,kind,payload) VALUES(?,?,?)", time.Now().UTC().Format(time.RFC3339Nano), kind, payload)
+		return err
+	})
+	_ = utils.ConfigureDefaultLogger(utils.ParseLogLevel(cfg.LogLevel), false, cfg.LogEnableColor, cfg.LogDir, cfg.LogFormat)
+	_ = utils.ConfigureAIRawLogger(cfg.EnableAIRawLog, cfg.LogDir)
 	snapshotStore := persistence.Snapshots
+	if err := memory.GetPersonalityManager().ConfigurePersistence(snapshotStore, components.FlushWorker); err != nil {
+		_ = persistence.Close()
+		return nil, err
+	}
 	if err := memory.GetManager().ConfigurePersistence(snapshotStore, components.FlushWorker); err != nil {
 		_ = persistence.Close()
 		return nil, fmt.Errorf("configure emotional memory persistence: %w", err)
@@ -128,10 +158,13 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 	components.EventStore = eventlog.NewHookedStore(eventStore, components.EventHooks)
 	eventlog.SetDefault(components.EventStore)
 
+	components.Groups = NewGroupChatManager(persistence, runtimeHandle, components.EventStore)
+
 	components.FlushWorker.Register(memory.FlushTaskName, memory.GetManager().Flush)
 	components.FlushWorker.Register(memory.ProfileFlushTaskName, memory.GetProfileManager().Flush)
 	components.FlushWorker.Register(memory.FactFlushTaskName, memory.GetFactManager().Flush)
 	components.FlushWorker.Register(memory.StyleFlushTaskName, memory.GetStyleManager().Flush)
+	components.FlushWorker.Register(memory.PersonalityFlushTaskName, memory.GetPersonalityManager().Flush)
 	components.FlushWorker.Register(state.FlushTaskName, state.GetManager().Flush)
 	components.FlushWorker.Register(affection.FlushTaskName, affection.GetManager().Flush)
 	go components.FlushWorker.Run(ctx)
@@ -146,6 +179,7 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 		return nil
 	}, persistence)
 
+	success = true
 	return components, nil
 }
 
@@ -158,6 +192,9 @@ func (c *Components) Stop() error {
 		stopErr = c.FlushWorker.Stop()
 	}
 	if c.Persistence != nil {
+		llm.SetAuditDatabase(nil)
+		assets.SetDatabase(nil)
+		utils.SetRuntimeLogSink(nil)
 		if err := c.Persistence.Close(); err != nil {
 			if stopErr != nil {
 				return fmt.Errorf("stop flush worker: %v; close persistence: %w", stopErr, err)
@@ -178,7 +215,16 @@ func StartWorkers(ctx context.Context, conn *websocket.Conn, components *Compone
 	rawMsgChan := make(chan model.Msg, 100)
 	aggregatedMsgChan := make(chan model.Msg, 100)
 
-	go func() { done <- startMessageReceiver(conn, rawMsgChan, ctx) }()
+	if components.Groups != nil {
+		go components.Groups.Run(ctx, conn)
+	}
+	go func() {
+		if components.Groups != nil {
+			done <- startMessageReceiver(conn, rawMsgChan, ctx, components.Groups.Observe)
+		} else {
+			done <- startMessageReceiver(conn, rawMsgChan, ctx)
+		}
+	}()
 	connect.StartKeepalive(ctx, conn)
 	go inbound.NewMessageAggregator().Run(ctx, rawMsgChan, aggregatedMsgChan)
 	go startAgentMessageProcessor(

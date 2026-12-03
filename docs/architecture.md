@@ -58,6 +58,6 @@ WebUI 事件页先建立近期基线，再接流；客户端按精确字符串 c
 
 观测指标通过 Prometheus 文本接口暴露。工具指标包含 `tool`、`provider`、`origin` 和结果标签，并记录调用次数与耗时；AI 指标按请求类型和模型记录成功/失败与耗时；Delivery 指标记录投递状态、主动触达维度和每个消息单元的结果。
 
-模型调用经过 `internal/llm` 的 ModelTask、Provider 和 Orchestrator 边界。当前 Agent 使用 `reply` 任务；`memory` 与 `planner` 已预留独立模型配置，分别由 `AI_MEMORY_MODEL` 和 `AI_PLANNER_MODEL` 指定，未配置时回退到 `AI_MODEL`。
+模型调用经过 `internal/llm` 的 ModelTask、Provider 和 Orchestrator 边界。Agent 使用 `reply` 任务生成回复，请求前的阈值压缩使用 `memory` 任务及 `AI_MEMORY_MODEL`；`planner` 仍预留独立配置 `AI_PLANNER_MODEL`，未配置时回退到 `AI_MODEL`。完整对话、可续接工作摘要、每轮自动召回与独立表达学习层的边界见 [记忆设计](./memory.md)。
 
 Tool Call 与 Tool Result 在发送给模型前、收到模型响应后和执行结果落地前进行关联校验，拒绝孤儿结果、重复或乱序 call ID。模型调用失败会生成脱敏 `FailureSnapshot` 和 `llm_request_failed` 事件；快照只保留结构与摘要哈希，`ReplayRequest` 生成占位请求，不会自动调用 Provider 或触发消息投递。

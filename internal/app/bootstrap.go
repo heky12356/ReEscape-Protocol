@@ -99,6 +99,10 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 		_ = persistence.Close()
 		return nil, fmt.Errorf("configure fact memory persistence: %w", err)
 	}
+	if err := memory.GetStyleManager().ConfigurePersistence(snapshotStore, components.FlushWorker); err != nil {
+		_ = persistence.Close()
+		return nil, fmt.Errorf("configure style memory persistence: %w", err)
+	}
 	if err := state.GetManager().ConfigurePersistence(snapshotStore, components.FlushWorker); err != nil {
 		_ = persistence.Close()
 		return nil, fmt.Errorf("configure session persistence: %w", err)
@@ -127,6 +131,7 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 	components.FlushWorker.Register(memory.FlushTaskName, memory.GetManager().Flush)
 	components.FlushWorker.Register(memory.ProfileFlushTaskName, memory.GetProfileManager().Flush)
 	components.FlushWorker.Register(memory.FactFlushTaskName, memory.GetFactManager().Flush)
+	components.FlushWorker.Register(memory.StyleFlushTaskName, memory.GetStyleManager().Flush)
 	components.FlushWorker.Register(state.FlushTaskName, state.GetManager().Flush)
 	components.FlushWorker.Register(affection.FlushTaskName, affection.GetManager().Flush)
 	go components.FlushWorker.Run(ctx)

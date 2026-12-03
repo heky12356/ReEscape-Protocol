@@ -32,7 +32,7 @@ func BuildPromptMemory(userID int64, sessionID, currentMessage string) PromptMem
 	return PromptMemory{
 		ContextLayers:    normalizePromptContextLayers(layers, currentMessage),
 		Profile:          memory.GetProfileManager().GetProfile(userID),
-		Facts:            memory.GetFactManager().FindRelevantFacts(userID, currentMessage, 4),
+		Facts:            memory.GetFactManager().FindRelevantFactsInSession(userID, sessionID, contextualMemoryQuery(currentMessage, stateManager.GetConversation(sessionID)), 4),
 		EmotionalPattern: emotionalManager.GetConversationPattern(userID),
 		RecentEmotions:   emotionalManager.GetRecentEmotions(userID, 5),
 	}

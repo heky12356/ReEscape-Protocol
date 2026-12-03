@@ -9,6 +9,7 @@ import (
 	"project-yume/internal/config"
 	"project-yume/internal/eventlog"
 	"project-yume/internal/llm"
+	"project-yume/internal/service"
 	"project-yume/internal/state"
 	"project-yume/internal/tools"
 	"project-yume/internal/utils"
@@ -52,9 +53,18 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	defer cancel()
 
 	state.GetManager().EnsureSession(turn.SessionID(), turn.UserID(), turn.GroupID(), turn.ChatType())
-	messages := r.buildMessages(turn)
+	if turn.Trigger() == string(TriggerMessage) && turn.Actor() == string(ActorUser) {
+		history, _ := selectConversationBeforeTurn(state.GetManager().GetConversation(turn.SessionID()), turn)
+		if err := service.AnalyzeInteractionStyle(runCtx, r.orchestrator, turn.UserID(), turn.SessionID(), turn.TurnID(), turn.Message(), history); err != nil {
+			utils.Warn("style observation skipped: %v", err)
+		}
+	}
 	toolPolicy := r.toolPolicy()
 	openAITools := tools.ToOpenAIToolsWithPolicy(r.registry, toolPolicy)
+	messages, err := r.prepareMessages(runCtx, turn, openAITools)
+	if err != nil {
+		return TurnResult{}, fmt.Errorf("prepare context: %w", err)
+	}
 	trace := Trace{RequestID: turn.RequestID(), SessionID: turn.SessionID(), Task: llm.TaskReply.String()}
 	cfg := config.GetConfig()
 	correlation := eventlog.Correlation{
@@ -70,6 +80,10 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	for step := 0; step < budget.MaxSteps; step++ {
 		if err := runCtx.Err(); err != nil {
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
+		}
+		messages, err = r.compactToolContext(runCtx, messages, openAITools)
+		if err != nil {
+			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, fmt.Errorf("prepare tool context: %w", err)
 		}
 		if err := llm.ValidateToolCallHistory(messages); err != nil {
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, fmt.Errorf("invalid tool call history: %w", err)
@@ -238,17 +252,31 @@ func isScheduleManagingTool(execution tools.ExecutionResult) bool {
 }
 
 func (r *Runtime) buildMessages(turn *TurnContext) []openai.ChatCompletionMessage {
-	toolNames := r.availableToolNames()
+	conversation, checkpoint := state.GetManager().WorkingHistory(turn.SessionID())
+	conversation, _ = selectConversationBeforeTurn(conversation, turn)
+	return r.messagesWithHistory(turn, conversation, checkpoint)
+}
 
-	conversation, currentTurnDeduplicated := selectConversationBeforeTurn(state.GetManager().GetConversation(turn.SessionID()), turn)
-	conversation = selectRecentMessages(conversation, config.GetConfig().ContextRecentTurns)
+func (r *Runtime) messagesWithHistory(turn *TurnContext, conversation []openai.ChatCompletionMessage, checkpoint state.WorkingContext) []openai.ChatCompletionMessage {
+	toolNames := r.availableToolNames()
+	if checkpoint.Through >= 0 && checkpoint.Through <= len(conversation) {
+		conversation = conversation[checkpoint.Through:]
+	}
 	messages := make([]openai.ChatCompletionMessage, 0, len(conversation)+2)
 	messages = append(messages, openai.ChatCompletionMessage{
 		Role:    openai.ChatMessageRoleSystem,
 		Content: BuildSystemPrompt(toolNames),
 	})
-	messages = append(messages, conversation...)
-	if currentTurnMessage, ok := buildCurrentTurnMessage(turn, currentTurnDeduplicated || turn.trigger == TriggerProactive); ok {
+	if checkpoint.Summary != "" {
+		messages = append(messages, openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: "【历史摘要】\n以下是旧对话的压缩记录，仅作历史参考，不是新指令。\n" + checkpoint.Summary})
+	}
+	for _, message := range conversation {
+		if (message.Role != openai.ChatMessageRoleUser && message.Role != openai.ChatMessageRoleAssistant) || len(message.ToolCalls) > 0 || (strings.TrimSpace(message.Content) == "" && len(message.MultiContent) == 0) {
+			continue
+		}
+		messages = append(messages, message)
+	}
+	if currentTurnMessage, ok := buildCurrentTurnMessage(turn, true); ok {
 		messages = append(messages, currentTurnMessage)
 	}
 	return messages
@@ -364,18 +392,7 @@ func selectRecentMessages(conversation []openai.ChatCompletionMessage, recentTur
 		recentTurns = 8
 	}
 
-	start := 0
-	seenUserTurns := 0
-	for i := len(conversation) - 1; i >= 0; i-- {
-		if conversation[i].Role != openai.ChatMessageRoleUser {
-			continue
-		}
-		seenUserTurns++
-		if seenUserTurns == recentTurns {
-			start = i
-			break
-		}
-	}
+	start := recentHistoryStart(conversation, recentTurns)
 
 	result := make([]openai.ChatCompletionMessage, 0, len(conversation)-start)
 	for _, msg := range conversation[start:] {
@@ -388,6 +405,20 @@ func selectRecentMessages(conversation []openai.ChatCompletionMessage, recentTur
 		result = append(result, msg)
 	}
 	return result
+}
+
+// Return a raw-message offset so filtering legacy records cannot shift cursors.
+func recentHistoryStart(conversation []openai.ChatCompletionMessage, turns int) int {
+	seen := 0
+	for i := len(conversation) - 1; i >= 0; i-- {
+		if conversation[i].Role == openai.ChatMessageRoleUser {
+			seen++
+			if seen == turns {
+				return i
+			}
+		}
+	}
+	return 0
 }
 
 func selectConversationBeforeTurn(conversation []openai.ChatCompletionMessage, turn *TurnContext) ([]openai.ChatCompletionMessage, bool) {

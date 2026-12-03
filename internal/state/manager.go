@@ -62,6 +62,7 @@ type Session struct {
 	ProactiveScheduleManual    bool                           `json:"proactive_schedule_manual,omitempty"`
 	Conversation               []openai.ChatCompletionMessage `json:"conversation"`
 	Summary                    string                         `json:"summary"`
+	WorkingContext             WorkingContext                 `json:"working_context"`
 	ActiveTopics               []string                       `json:"active_topics"`
 	DialogueState              DialogueState                  `json:"dialogue_state"`
 	InterruptedReply           *InterruptedReply              `json:"interrupted_reply,omitempty"`
@@ -721,6 +722,7 @@ func (sm *StateManager) SetConversation(sessionID string, conversation []openai.
 	sm.mu.Lock()
 	session := sm.ensureSessionLocked(sessionID, 0, 0, 0)
 	session.Conversation = append([]openai.ChatCompletionMessage(nil), conversation...)
+	session.WorkingContext = WorkingContext{Revision: session.WorkingContext.Revision + 1}
 	refreshSessionDerivedMemory(session)
 	session.LastUpdated = time.Now()
 	sm.mu.Unlock()
@@ -734,6 +736,7 @@ func (sm *StateManager) ClearConversation(sessionID string) {
 	session := sm.sessions[sessionID]
 	if session != nil {
 		session.Conversation = []openai.ChatCompletionMessage{}
+		session.WorkingContext = WorkingContext{Revision: session.WorkingContext.Revision + 1}
 		session.Summary = ""
 		session.ActiveTopics = []string{}
 		session.LastUpdated = time.Now()
@@ -806,6 +809,7 @@ func (sm *StateManager) ResetSession(sessionID string) {
 		session.Flags = make(map[string]bool)
 		session.Counters = make(map[string]int)
 		session.Conversation = []openai.ChatCompletionMessage{}
+		session.WorkingContext = WorkingContext{Revision: session.WorkingContext.Revision + 1}
 		session.Summary = ""
 		session.ActiveTopics = []string{}
 		session.DialogueState = DialogueState{}
@@ -1226,6 +1230,7 @@ func (sm *StateManager) snapshotLocked() map[string]*Session {
 			ProactiveScheduleManual:    session.ProactiveScheduleManual,
 			Conversation:               append([]openai.ChatCompletionMessage(nil), session.Conversation...),
 			Summary:                    session.Summary,
+			WorkingContext:             session.WorkingContext,
 			ActiveTopics:               append([]string(nil), session.ActiveTopics...),
 			DialogueState:              session.DialogueState,
 			InterruptedReply:           cloneInterruptedReply(session.InterruptedReply),
@@ -1316,6 +1321,9 @@ func (sm *StateManager) GetConversationSummary(sessionID string) string {
 	if session == nil {
 		return ""
 	}
+	if session.WorkingContext.Summary != "" {
+		return session.WorkingContext.Summary
+	}
 	return session.Summary
 }
 
@@ -1339,10 +1347,14 @@ func (sm *StateManager) BuildConversationContextLayers(sessionID string, recentT
 	}
 
 	conversation := append([]openai.ChatCompletionMessage(nil), session.Conversation...)
+	checkpoint := session.WorkingContext
 	userID := session.UserID
 	sm.mu.RUnlock()
 
 	layers := buildConversationContextLayers(conversation, recentTurns, summaryMaxTurns, openLoopLimit)
+	if checkpoint.Summary != "" {
+		layers.RollingSummary = checkpoint.Summary
+	}
 	for _, item := range sm.ListOpenLoops(userID, sessionID, false) {
 		duplicate := false
 		for _, existing := range layers.OpenLoops {

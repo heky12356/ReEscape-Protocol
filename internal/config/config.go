@@ -110,7 +110,15 @@ type Config struct {
 	ContextRecentTurns           int    // prompt 中保留的最近 turn 数
 	ContextSummaryMaxTurns       int    // rolling summary 覆盖的历史 turn 上限
 	ContextOpenLoopLimit         int    // prompt 中注入的 open loop 数量
-	EnableSkills                 bool   // 启用标准 Agent Skill 包
+	ContextWindowTokens          int    // 模型上下文窗口（含输出预留），估算 token
+	ContextCompactRatio          float64
+	ContextSummaryTokens         int
+	EnableLongTermMemory         bool // 自动提取明确的用户事实和偏好
+	EnableStyleLearning          bool // 持久表达学习与自动召回
+	EnableStyleObservation       bool // 语义观察普通对话、教学和反馈
+	StyleMinObservations         int  // 候选晋升需要的独立回合数
+	StyleAnalysisTimeoutSeconds  int  // 表达观察的独立超时
+	EnableSkills                 bool // 启用标准 Agent Skill 包
 	SkillDirs                    []string
 	SkillAutoHintLimit           int
 	SkillCandidateMinScore       int
@@ -272,6 +280,14 @@ func init() {
 	config.ImageAssetDir = getStringEnv("IMAGE_ASSET_DIR", "./assets/images")
 	config.ImageAssetIndexFile = getStringEnv("IMAGE_ASSET_INDEX_FILE", "./assets/images/index.json")
 	config.ContextRecentTurns = getIntEnv("CONTEXT_RECENT_TURNS", 8)
+	config.ContextWindowTokens = getIntEnv("CONTEXT_WINDOW_TOKENS", 32768)
+	config.ContextCompactRatio = getFloatEnv("CONTEXT_COMPACT_RATIO", 0.8)
+	config.ContextSummaryTokens = getIntEnv("CONTEXT_SUMMARY_TOKENS", 1024)
+	config.EnableLongTermMemory = getBoolEnv("ENABLE_LONG_TERM_MEMORY", true)
+	config.EnableStyleLearning = getBoolEnv("ENABLE_STYLE_LEARNING", true)
+	config.EnableStyleObservation = getBoolEnv("ENABLE_STYLE_OBSERVATION", true)
+	config.StyleMinObservations = getIntEnv("STYLE_MIN_OBSERVATIONS", 3)
+	config.StyleAnalysisTimeoutSeconds = getIntEnv("STYLE_ANALYSIS_TIMEOUT_SECONDS", 10)
 	config.ContextSummaryMaxTurns = getIntEnv("CONTEXT_SUMMARY_MAX_TURNS", 24)
 	config.ContextOpenLoopLimit = getIntEnv("CONTEXT_OPEN_LOOP_LIMIT", 4)
 	config.EnableSkills = getBoolEnv("ENABLE_SKILLS", true)

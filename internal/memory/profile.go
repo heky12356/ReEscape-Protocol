@@ -27,6 +27,12 @@ type ProfilePatch struct {
 	Likes             []string
 	Dislikes          []string
 	Taboos            []string
+	RemoveLikes       []string
+	RemoveDislikes    []string
+	RemoveTaboos      []string
+	ClearTone         bool
+	ClearReplyStyle   bool
+	ClearRelationship bool
 }
 
 type ProfileManager struct {
@@ -59,24 +65,30 @@ func (pm *ProfileManager) ApplyPatch(userID int64, patch ProfilePatch) {
 	pm.mu.Lock()
 	profile := pm.ensureProfileLocked(userID)
 
-	if patch.PreferredTone != "" {
+	if patch.PreferredTone != "" || patch.ClearTone {
 		profile.PreferredTone = patch.PreferredTone
 	}
-	if patch.ReplyStyle != "" {
+	if patch.ReplyStyle != "" || patch.ClearReplyStyle {
 		profile.ReplyStyle = patch.ReplyStyle
 	}
-	if patch.RelationshipStyle != "" {
+	if patch.RelationshipStyle != "" || patch.ClearRelationship {
 		profile.RelationshipStyle = patch.RelationshipStyle
 	}
 
 	profile.Likes = mergeUniqueStrings(profile.Likes, patch.Likes)
 	profile.Dislikes = mergeUniqueStrings(profile.Dislikes, patch.Dislikes)
 	profile.Taboos = mergeUniqueStrings(profile.Taboos, patch.Taboos)
+	profile.Likes = removeStrings(profile.Likes, append(append([]string(nil), patch.RemoveLikes...), patch.Dislikes...))
+	profile.Dislikes = removeStrings(profile.Dislikes, append(append([]string(nil), patch.RemoveDislikes...), patch.Likes...))
+	profile.Taboos = removeStrings(profile.Taboos, patch.RemoveTaboos)
 	profile.UpdatedAt = time.Now()
 	pm.mu.Unlock()
 
 	pm.markDirty()
+	GetFactManager().ReconcilePreferences(userID, patch)
 }
+
+func (patch ProfilePatch) Empty() bool { return patch.isEmpty() }
 
 func (pm *ProfileManager) GetProfile(userID int64) UserProfile {
 	pm.mu.RLock()
@@ -241,7 +253,24 @@ func (patch ProfilePatch) isEmpty() bool {
 		patch.RelationshipStyle == "" &&
 		len(patch.Likes) == 0 &&
 		len(patch.Dislikes) == 0 &&
-		len(patch.Taboos) == 0
+		len(patch.Taboos) == 0 && len(patch.RemoveLikes) == 0 && len(patch.RemoveDislikes) == 0 && len(patch.RemoveTaboos) == 0 && !patch.ClearTone && !patch.ClearReplyStyle && !patch.ClearRelationship
+}
+
+func removeStrings(values, removed []string) []string {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		keep := true
+		for _, item := range removed {
+			if value == item {
+				keep = false
+				break
+			}
+		}
+		if keep {
+			result = append(result, value)
+		}
+	}
+	return result
 }
 
 func mergeUniqueStrings(existing, incoming []string) []string {

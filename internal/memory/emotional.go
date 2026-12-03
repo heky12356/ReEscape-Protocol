@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"project-yume/internal/storage"
-	"project-yume/internal/utils"
 )
 
 // EmotionalMemory 情感记忆
@@ -60,8 +59,7 @@ func GetManager() *MemoryManager {
 
 // RecordInteraction 记录交互
 func (mm *MemoryManager) RecordInteraction(userID int64, userMsg, botReply, emotion, intention string) {
-	if emotion == "" || intention == "" {
-		utils.Warn("skip RecordInteraction due to empty emotion/intention: emotion=%q intention=%q", emotion, intention)
+	if userID == 0 || (userMsg == "" && botReply == "") {
 		return
 	}
 
@@ -195,14 +193,19 @@ func (mm *MemoryManager) generateContext(memory *EmotionalMemory) string {
 	}
 
 	recent := memory.Interactions[len(memory.Interactions)-1]
-	return "上次聊到: " + recent.UserMsg[:min(20, len(recent.UserMsg))]
+	runes := []rune(recent.UserMsg)
+	return "上次聊到: " + string(runes[:min(20, len(runes))])
 }
 
 func (mm *MemoryManager) updatePreferences(memory *EmotionalMemory, emotion, intention string) {
 	// 更新情感偏好统计
-	memory.Preferences.EmotionCount[emotion]++
+	if emotion != "" {
+		memory.Preferences.EmotionCount[emotion]++
+	}
 	// 更新意图偏好统计
-	memory.Preferences.IntentionCount[intention]++
+	if intention != "" {
+		memory.Preferences.IntentionCount[intention]++
+	}
 }
 
 func (mm *MemoryManager) ConfigurePersistence(store storage.SnapshotStore, dirty storage.DirtyMarker) error {

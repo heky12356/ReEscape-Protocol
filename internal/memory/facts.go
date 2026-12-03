@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"project-yume/internal/storage"
 	"project-yume/internal/utils"
@@ -63,6 +64,35 @@ func GetFactManager() *FactManager {
 	return factManager
 }
 
+// Profile corrections must also withdraw obsolete fact copies of preferences.
+func (fm *FactManager) ReconcilePreferences(userID int64, patch ProfilePatch) {
+	fm.mu.Lock()
+	changed := false
+	for _, fact := range fm.facts[userID] {
+		if fact == nil || fact.Status != FactStatusActive {
+			continue
+		}
+		var removed []string
+		if fact.Predicate == "likes" {
+			removed = append(append([]string(nil), patch.RemoveLikes...), patch.Dislikes...)
+		}
+		if fact.Predicate == "dislikes" {
+			removed = append(append([]string(nil), patch.RemoveDislikes...), patch.Likes...)
+		}
+		for _, object := range removed {
+			if object == fact.Object {
+				fact.Status = FactStatusContradicted
+				changed = true
+				break
+			}
+		}
+	}
+	fm.mu.Unlock()
+	if changed {
+		fm.markDirty()
+	}
+}
+
 func (fm *FactManager) UpsertFacts(userID int64, sessionID string, candidates []FactMemory) {
 	if userID == 0 || len(candidates) == 0 {
 		return
@@ -87,27 +117,33 @@ func (fm *FactManager) UpsertFacts(userID int64, sessionID string, candidates []
 		if candidate.Confidence <= 0 {
 			candidate.Confidence = 0.6
 		}
+		candidate.Confidence = min(candidate.Confidence, 1)
+		if candidate.Predicate == "likes" || candidate.Predicate == "dislikes" {
+			for _, existing := range fm.facts[userID] {
+				if existing != nil && existing.Object == candidate.Object && existing.Predicate != candidate.Predicate && (existing.Predicate == "likes" || existing.Predicate == "dislikes") {
+					existing.Status = FactStatusContradicted
+				}
+			}
+		}
 
 		if _, ok := exclusiveFactPredicates[candidate.Predicate]; ok {
 			for _, existing := range fm.facts[userID] {
 				if existing == nil || existing.Status != FactStatusActive {
 					continue
 				}
-				if existing.Predicate == candidate.Predicate && existing.Object != candidate.Object {
+				if existing.SessionID == sessionID && existing.Predicate == candidate.Predicate && existing.Object != candidate.Object {
 					existing.Status = FactStatusContradicted
 				}
 			}
 		}
 
-		if existing := fm.findExactFactLocked(userID, candidate.Predicate, candidate.Object); existing != nil {
+		if existing := fm.findExactFactLocked(userID, sessionID, candidate.Predicate, candidate.Object); existing != nil {
 			existing.Summary = candidate.Summary
 			existing.Tags = mergeUniqueStrings(existing.Tags, candidate.Tags)
 			existing.SourceMessage = candidate.SourceMessage
 			existing.Status = FactStatusActive
 			existing.LastConfirmedAt = now
-			if candidate.ExpiresAt != nil {
-				existing.ExpiresAt = candidate.ExpiresAt
-			}
+			existing.ExpiresAt = cloneTimePointer(candidate.ExpiresAt)
 			if candidate.Confidence > existing.Confidence {
 				existing.Confidence = candidate.Confidence
 			}
@@ -127,6 +163,14 @@ func (fm *FactManager) UpsertFacts(userID int64, sessionID string, candidates []
 }
 
 func (fm *FactManager) FindRelevantFacts(userID int64, query string, limit int) []FactMemory {
+	return fm.findRelevantFacts(userID, "", query, limit)
+}
+
+func (fm *FactManager) FindRelevantFactsInSession(userID int64, sessionID, query string, limit int) []FactMemory {
+	return fm.findRelevantFacts(userID, sessionID, query, limit)
+}
+
+func (fm *FactManager) findRelevantFacts(userID int64, sessionID, query string, limit int) []FactMemory {
 	if limit <= 0 {
 		limit = 5
 	}
@@ -156,12 +200,15 @@ func (fm *FactManager) FindRelevantFacts(userID int64, query string, limit int) 
 		if fact == nil || fact.Status != FactStatusActive {
 			continue
 		}
+		if sessionID != "" && fact.SessionID != "" && fact.SessionID != sessionID {
+			continue
+		}
 		if fact.ExpiresAt != nil && fact.ExpiresAt.Before(now) {
 			continue
 		}
 
 		score := scoreFact(fact, keywords)
-		if score == 0 && len(keywords) > 0 {
+		if score == 0 {
 			continue
 		}
 
@@ -262,12 +309,12 @@ func (fm *FactManager) ensureFactsLocked(userID int64) {
 	}
 }
 
-func (fm *FactManager) findExactFactLocked(userID int64, predicate, object string) *FactMemory {
+func (fm *FactManager) findExactFactLocked(userID int64, sessionID, predicate, object string) *FactMemory {
 	for _, fact := range fm.facts[userID] {
 		if fact == nil {
 			continue
 		}
-		if fact.Predicate == predicate && fact.Object == object {
+		if fact.SessionID == sessionID && fact.Predicate == predicate && fact.Object == object {
 			return fact
 		}
 	}
@@ -378,22 +425,22 @@ func normalizeFactCandidate(candidate FactMemory) FactMemory {
 }
 
 func scoreFact(fact *FactMemory, keywords []string) int {
-	score := 1
+	score := 0
 	for _, keyword := range keywords {
 		if keyword == "" {
 			continue
 		}
-		if strings.Contains(fact.Summary, keyword) {
+		if strings.Contains(strings.ToLower(fact.Summary), keyword) {
 			score += 5
 		}
-		if strings.Contains(fact.Object, keyword) {
+		if strings.Contains(strings.ToLower(fact.Object), keyword) {
 			score += 4
 		}
-		if strings.Contains(fact.Predicate, keyword) {
+		if strings.Contains(strings.ToLower(fact.Predicate), keyword) {
 			score += 3
 		}
 		for _, tag := range fact.Tags {
-			if strings.Contains(tag, keyword) || strings.Contains(keyword, tag) {
+			if tag != "" && (strings.Contains(strings.ToLower(tag), keyword) || strings.Contains(keyword, strings.ToLower(tag))) {
 				score += 2
 			}
 		}
@@ -402,7 +449,7 @@ func scoreFact(fact *FactMemory, keywords []string) int {
 }
 
 func extractMemoryKeywords(query string) []string {
-	trimmed := strings.TrimSpace(query)
+	trimmed := strings.ToLower(strings.TrimSpace(query))
 	if trimmed == "" {
 		return nil
 	}
@@ -436,6 +483,18 @@ func extractMemoryKeywords(query string) []string {
 			continue
 		}
 		addKeyword(part)
+	}
+	// Han bigrams allow natural Chinese queries to match shorter remembered objects.
+	// Common conversational grams do not establish topical relevance on their own.
+	stop := map[string]bool{"用户": true, "喜欢": true, "今天": true, "最近": true, "什么": true, "怎么": true, "一下": true, "这个": true, "那个": true, "可以": true, "还是": true, "是不是": true, "说话": true, "以后": true}
+	runes := []rune(normalized)
+	for i := 1; i < len(runes); i++ {
+		if unicode.Is(unicode.Han, runes[i-1]) && unicode.Is(unicode.Han, runes[i]) {
+			gram := string(runes[i-1 : i+1])
+			if !stop[gram] {
+				addKeyword(gram)
+			}
+		}
 	}
 
 	return keywords

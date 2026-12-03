@@ -64,6 +64,7 @@ func TestProcessorSupersedesLateGenerationsAndRetainsEveryUserMessage(t *testing
 	cfg := config.GetConfig()
 	previous := *cfg
 	cfg.TargetId = userID
+	cfg.EnableStyleObservation = false // This test controls reply generations.
 	cfg.EnableReactAgent = true
 	cfg.EnableSkills = false
 	cfg.EnableEmotionalMemory = false

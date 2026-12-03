@@ -105,6 +105,9 @@ func (t *RememberFactTool) Execute(ctx context.Context, turn tools.TurnView, inp
 	if args.SourceMessage == "" {
 		args.SourceMessage = turn.Message()
 	}
+	if strings.TrimSpace(args.SourceMessage) == "" || !strings.Contains(turn.Message(), args.SourceMessage) {
+		return tools.ToolResult{}, fmt.Errorf("source_message must quote the current user's message")
+	}
 
 	var expiresAt *time.Time
 	if strings.TrimSpace(args.ExpiresAt) != "" {
@@ -119,6 +122,7 @@ func (t *RememberFactTool) Execute(ctx context.Context, turn tools.TurnView, inp
 	if confidence <= 0 {
 		confidence = 0.7
 	}
+	confidence = min(confidence, 1)
 
 	fact := domainmemory.FactMemory{
 		Predicate:     args.Predicate,
@@ -131,6 +135,12 @@ func (t *RememberFactTool) Execute(ctx context.Context, turn tools.TurnView, inp
 		ExpiresAt:     expiresAt,
 	}
 	domainmemory.GetFactManager().UpsertFacts(turn.UserID(), turn.SessionID(), []domainmemory.FactMemory{fact})
+	if args.Predicate == "likes" {
+		domainmemory.GetProfileManager().ApplyPatch(turn.UserID(), domainmemory.ProfilePatch{Likes: []string{args.Object}})
+	}
+	if args.Predicate == "dislikes" {
+		domainmemory.GetProfileManager().ApplyPatch(turn.UserID(), domainmemory.ProfilePatch{Dislikes: []string{args.Object}})
+	}
 
 	event := eventlog.Event{
 		Type:      "memory_fact_remembered",

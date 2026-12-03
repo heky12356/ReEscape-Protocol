@@ -37,15 +37,28 @@ func ExtractStructuredMemory(message string) (memory.ProfilePatch, []memory.Fact
 	patch := memory.ProfilePatch{}
 	facts := make([]memory.FactMemory, 0)
 
-	switch {
-	case containsAny(trimmed, "温柔一点", "说话温柔点"):
-		patch.PreferredTone = "温柔"
-	case containsAny(trimmed, "直接一点", "说话直接点"):
-		patch.PreferredTone = "直接"
-	case containsAny(trimmed, "简短一点", "说短一点"):
-		patch.ReplyStyle = "简短"
-	case containsAny(trimmed, "像朋友一点", "像朋友那样"):
-		patch.RelationshipStyle = "朋友式"
+	if isDirectStyleInstruction(trimmed) && !sceneStyleTeaching.MatchString(trimmed) {
+		switch {
+		case containsAny(trimmed, "温柔一点", "说话温柔点"):
+			patch.PreferredTone = "温柔"
+		case containsAny(trimmed, "直接一点", "说话直接点"):
+			patch.PreferredTone = "直接"
+		}
+		if containsAny(trimmed, "简短一点", "说短一点") {
+			patch.ReplyStyle = "简短"
+		}
+		if containsAny(trimmed, "像朋友一点", "像朋友那样") {
+			patch.RelationshipStyle = "朋友式"
+		}
+	}
+	if value := extractSuffix(trimmed, "我不再喜欢"); value != "" {
+		patch.RemoveLikes = append(patch.RemoveLikes, value)
+	}
+	if value := extractSuffix(trimmed, "我不再讨厌"); value != "" {
+		patch.RemoveDislikes = append(patch.RemoveDislikes, value)
+	}
+	if value := extractSuffix(trimmed, "不用再避免"); value != "" {
+		patch.RemoveTaboos = append(patch.RemoveTaboos, value)
 	}
 
 	if taboo := extractSuffix(trimmed, "别总是"); taboo != "" {

@@ -26,6 +26,7 @@ func TestJSONMigrationPreservesSnapshotsFactsAndSource(t *testing.T) {
 		"memory/user_profiles.json":        `{"42":{"user_id":42,"likes":["tea"]}}`,
 		"memory/fact_memories.json":        `{"42":[{"id":"f","summary":"tea"}]}`,
 		"memory/emotional_memory.json":     `{"42":{"user_id":42,"interactions":[]}}`,
+		"memory/learned_styles.json":       `{"styles":[{"id":"style-1","character":"default","user_id":42,"session_id":"private:42","rule":"自然一点","source":"以后说话自然一点","source_kind":"explicit_teaching","version":1,"status":"active"}]}`,
 		"affection/affection_state.json":   `{"states":{}}`,
 		"events/react_event_log.json":      `{"events":[{"id":"a","cursor":18,"type":"reply_partial","delivery_id":"d","user_id":42,"session_id":"private:42","created_at":"2026-01-01T00:00:00Z","data":{"message_id":9007199254740993}},{"id":"b","cursor":19,"type":"intent_delivery_deferred","delivery_id":"d","created_at":"2026-01-01T00:00:01Z"}]}`,
 	}
@@ -34,7 +35,7 @@ func TestJSONMigrationPreservesSnapshotsFactsAndSource(t *testing.T) {
 	}
 	options := PersistenceOptions{DataDir: root, SQLitePath: filepath.Join(t.TempDir(), "migrated.db")}
 	report, err := MigrateJSONOffline(context.Background(), options)
-	if err != nil || report.Snapshots != 6 || report.Events != 2 {
+	if err != nil || report.Snapshots != 7 || report.Events != 2 {
 		t.Fatalf("migration: %+v %v", report, err)
 	}
 	for name, data := range documents {
@@ -52,6 +53,10 @@ func TestJSONMigrationPreservesSnapshotsFactsAndSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
+	styles, err := p.Snapshots.Load("memory/learned_styles.json")
+	if err != nil || string(styles) != documents["memory/learned_styles.json"] {
+		t.Fatalf("learned style not migrated: %s %v", styles, err)
+	}
 	query := NewSQLiteQueryStore(p.Database())
 	for _, kind := range []string{"sessions", "intents", "open_loops", "deliveries"} {
 		records, err := query.List(context.Background(), kind, 42, "private:42", "", 10)

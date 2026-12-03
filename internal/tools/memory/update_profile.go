@@ -20,6 +20,12 @@ type updateProfileInput struct {
 	Likes             []string `json:"likes"`
 	Dislikes          []string `json:"dislikes"`
 	Taboos            []string `json:"taboos"`
+	RemoveLikes       []string `json:"remove_likes"`
+	RemoveDislikes    []string `json:"remove_dislikes"`
+	RemoveTaboos      []string `json:"remove_taboos"`
+	ClearTone         bool     `json:"clear_tone"`
+	ClearReplyStyle   bool     `json:"clear_reply_style"`
+	ClearRelationship bool     `json:"clear_relationship"`
 	Reason            string   `json:"reason"`
 }
 
@@ -39,6 +45,12 @@ func (t *UpdateProfileTool) Schema() tools.Schema {
 	return tools.Schema{
 		Type: "object",
 		Properties: map[string]tools.Property{
+			"remove_likes":       {Type: "array", Description: "撤回此前喜欢的对象。", Items: &tools.Property{Type: "string"}},
+			"remove_dislikes":    {Type: "array", Description: "撤回此前不喜欢的对象。", Items: &tools.Property{Type: "string"}},
+			"remove_taboos":      {Type: "array", Description: "撤回此前禁忌。", Items: &tools.Property{Type: "string"}},
+			"clear_tone":         {Type: "boolean", Description: "清除旧语气偏好。"},
+			"clear_reply_style":  {Type: "boolean", Description: "清除旧回复风格。"},
+			"clear_relationship": {Type: "boolean", Description: "清除旧互动关系偏好。"},
 			"preferred_tone": {
 				Type:        "string",
 				Description: "用户偏好的回复语气。",
@@ -106,13 +118,12 @@ func (t *UpdateProfileTool) Execute(ctx context.Context, turn tools.TurnView, in
 		Likes:             cleanStringSlice(args.Likes),
 		Dislikes:          cleanStringSlice(args.Dislikes),
 		Taboos:            cleanStringSlice(args.Taboos),
+		RemoveLikes:       cleanStringSlice(args.RemoveLikes),
+		RemoveDislikes:    cleanStringSlice(args.RemoveDislikes),
+		RemoveTaboos:      cleanStringSlice(args.RemoveTaboos),
+		ClearTone:         args.ClearTone, ClearReplyStyle: args.ClearReplyStyle, ClearRelationship: args.ClearRelationship,
 	}
-	if patch.PreferredTone == "" &&
-		patch.ReplyStyle == "" &&
-		patch.RelationshipStyle == "" &&
-		len(patch.Likes) == 0 &&
-		len(patch.Dislikes) == 0 &&
-		len(patch.Taboos) == 0 {
+	if patch.Empty() {
 		return tools.ToolResult{}, fmt.Errorf("at least one profile field is required")
 	}
 
@@ -137,6 +148,12 @@ func (t *UpdateProfileTool) Execute(ctx context.Context, turn tools.TurnView, in
 			"likes":              patch.Likes,
 			"dislikes":           patch.Dislikes,
 			"taboos":             patch.Taboos,
+			"remove_likes":       patch.RemoveLikes,
+			"remove_dislikes":    patch.RemoveDislikes,
+			"remove_taboos":      patch.RemoveTaboos,
+			"clear_tone":         patch.ClearTone,
+			"clear_reply_style":  patch.ClearReplyStyle,
+			"clear_relationship": patch.ClearRelationship,
 		},
 	}
 

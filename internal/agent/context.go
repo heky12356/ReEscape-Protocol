@@ -47,6 +47,9 @@ type TurnContext struct {
 	activatedSkills            []skill.ActivatedSkill
 	skillCandidates            []skill.Match
 	readSkills                 map[string]struct{}
+	automaticMemory            string
+	automaticMemorySet         bool
+	usedStyleIDs               []string
 }
 
 type TurnInput struct {
@@ -120,6 +123,8 @@ func firstNonEmpty(values ...string) string {
 	}
 	return ""
 }
+
+func (t *TurnContext) UsedStyleIDs() []string { return append([]string(nil), t.usedStyleIDs...) }
 
 func (t *TurnContext) RequestID() string {
 	return t.requestID

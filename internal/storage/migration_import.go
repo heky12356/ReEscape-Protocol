@@ -13,7 +13,7 @@ import (
 
 var migrationSnapshotNames = []string{
 	"memory/conversation_history.json", "memory/user_profiles.json", "memory/fact_memories.json",
-	"memory/emotional_memory.json", "affection/affection_state.json", "events/react_event_log.json",
+	"memory/emotional_memory.json", "memory/learned_styles.json", "affection/affection_state.json", "events/react_event_log.json",
 }
 
 // MigrateJSONOffline builds a new database privately, preserves source files,

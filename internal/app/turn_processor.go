@@ -13,6 +13,7 @@ import (
 	"project-yume/internal/eventlog"
 	"project-yume/internal/handler"
 	"project-yume/internal/inbound"
+	"project-yume/internal/memory"
 	"project-yume/internal/metrics"
 	"project-yume/internal/model"
 	"project-yume/internal/scheduler"
@@ -146,7 +147,9 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 			messageCtx.PreviousUserMessageAt = timing.LastUserMessageAt
 			messageCtx.PreviousAssistantMessageAt = timing.LastAssistantMessageAt
 			messageCtx.PreviousInteractionAt = timing.LastInteractionAt
+			previousConversation := state.GetManager().GetConversation(sessionID)
 			recordIncomingConversationTurn(messageCtx)
+			service.IngestUserMemory(msg.User_id, sessionID, messageCtx.Message, previousConversation)
 			if naturalScheduler != nil && !state.GetManager().GetProactiveSchedule(sessionID).Manual {
 				naturalScheduler.RescheduleFrom(sessionID, endedAt)
 			}
@@ -194,20 +197,12 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 				continue
 			}
 
-			if cfg.EnableEmotionalMemory && result.Handled && !result.MemoryManaged {
-				service.UpdateLongTermMemory(
-					sessionID,
-					msg.User_id,
-					messageCtx.Message,
-					result.Reply,
-					result.Emotion,
-					result.Intention,
-				)
-			}
-
 			if result.Replied {
 				recordedAt := time.Now()
 				recordAssistantConversationTurn(sessionID, result.Reply, false, recordedAt)
+				if cfg.EnableEmotionalMemory {
+					memory.GetManager().RecordInteraction(msg.User_id, messageCtx.Message, result.Reply, result.Emotion, result.Intention)
+				}
 				if naturalScheduler != nil && !result.ScheduleManaged {
 					naturalScheduler.RescheduleFrom(sessionID, recordedAt)
 				}
@@ -332,6 +327,7 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 		}
 		agentResult.FinalReply.Content = delivery.DeliveredContent
 		reply = delivery.DeliveredContent
+		memory.GetStyleManager().RecordUsage(cfg.Character, messageCtx.UserID, messageCtx.SessionID, service.BuildAssistantTranscript(reply), turn.UsedStyleIDs())
 	}
 	if eventStore != nil {
 		if appendErr := eventStore.Append(ctx, agentResult.Events...); appendErr != nil {

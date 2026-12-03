@@ -157,6 +157,8 @@ WEB_SEARCH_MAX_RESULTS=5
 
 `get_memory_context` 是只读工具，用于读取短期上下文、用户画像、事实记忆和情绪模式。`remember_fact`、`update_profile` 和 `update_affection` 是写工具，默认由 `REACT_ALLOW_WRITE_TOOLS=false` 关闭。
 
+每轮还会由程序自动召回相关记忆，并在收到真实输入时记录明确事实和偏好。这条固定链路由 `ENABLE_LONG_TERM_MEMORY` 控制写入，独立于写工具权限和情绪记忆开关。`ENABLE_STYLE_LEARNING` 控制独立保存的表达记忆，不覆盖 character card；`ENABLE_STYLE_OBSERVATION` 默认启用日常聊天的语义观察，同一习惯默认经过三个独立回合后生效，也支持自然语言教学与正负反馈。每个用户回合会额外调用一次 `AI_MEMORY_MODEL`，分析超时或失败时继续正常回复。详见 [记忆设计](docs/memory.md)。
+
 关闭写工具时，它们不会暴露给模型，也不会出现在 ReAct system prompt 的可用工具列表里。开启 `REACT_ALLOW_WRITE_TOOLS=true` 后，prompt 会注入 Memory Tool Rules，引导模型在用户明确说“记住”“以后”“我喜欢”“我叫”“不要再”等长期偏好或事实表达时调用写入工具。
 
 写入规则保持保守：只记录用户明确表达的身份、地点、计划、重要关系、长期偏好或互动禁忌；不要记录一次性情绪、临时吐槽、普通寒暄、含糊猜测或模型推断。
@@ -187,11 +189,13 @@ PROACTIVE_USER_MESSAGE_GRACE_MS=30000
 
 AI 调用会使用分层、有界的上下文：
 
-- 最近上下文按 user turn 裁剪，而不是按原始消息条数裁剪。
-- 较早对话压缩为 deterministic rolling summary。
-- 未闭合问题、待跟进承诺、用户画像、事实记忆和情绪状态会单独注入 prompt。
+- 请求前按窗口阈值调用 `AI_MEMORY_MODEL` 合并旧摘要与新增历史，并持久化摘要覆盖位置；完整 transcript 不被裁剪。
+- 后续请求使用检查点摘要和未压缩原文，优先保留最近 user turn；本轮工具结果可另外压缩。
+- 用户画像、相关事实、习得表达、情绪趋势和未闭合事项会自动注入 prompt。
 - ReAct 模式下，模型也可以通过工具主动读取或更新相关状态。
-- `CONTEXT_RECENT_TURNS`、`CONTEXT_SUMMARY_MAX_TURNS`、`CONTEXT_OPEN_LOOP_LIMIT` 控制 prompt 体积。
+- `CONTEXT_WINDOW_TOKENS`、`CONTEXT_COMPACT_RATIO`、`CONTEXT_SUMMARY_TOKENS` 控制请求预算，`CONTEXT_RECENT_TURNS` 控制原文保留目标。
+
+实现、学习触发例子、存储位置和失败策略见 [记忆设计](./docs/memory.md)。
 
 ## 快速开始
 

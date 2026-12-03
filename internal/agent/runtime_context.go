@@ -8,6 +8,7 @@ import (
 	"project-yume/internal/config"
 	"project-yume/internal/domain/intent"
 	"project-yume/internal/eventlog"
+	"project-yume/internal/service"
 	"project-yume/internal/skill"
 	"project-yume/internal/state"
 )
@@ -28,6 +29,13 @@ func buildCurrentTurnContext(turn *TurnContext) string {
 		"本轮触发来源：" + turn.Trigger(),
 	}
 	sections = append(sections, ProjectBehavior(turn.UserID(), turn.SessionID()).Prompt())
+	if !turn.automaticMemorySet {
+		turn.automaticMemory, turn.usedStyleIDs = service.AutomaticMemoryContextWithStyles(turn.UserID(), turn.SessionID(), turn.Message())
+		turn.automaticMemorySet = true
+	}
+	if turn.automaticMemory != "" {
+		sections = append(sections, turn.automaticMemory)
+	}
 	if temporal := buildTemporalContext(turn); temporal != "" {
 		sections = append(sections, temporal)
 	}

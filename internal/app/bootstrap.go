@@ -175,6 +175,7 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 		}
 		aifunction.ReloadClient()
 		aifunction.ResetRateLimiter()
+		aifunction.ResetAIConcurrencyLimiter()
 		runtimeHandle.Replace(NewAgentRuntime())
 		return nil
 	}, persistence)

@@ -53,8 +53,15 @@ func TestNewMessageCancelsDeliveryDuringFirstSegmentDelay(t *testing.T) {
 }
 
 func TestWrittenSegmentSurvivesNewMessageWhileOneBotReceiptIsPending(t *testing.T) {
-	for _, reply := range []string{"first", "first$second"} {
-		t.Run(reply, func(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		structured bool
+		partial    bool
+	}{
+		{name: "single"},
+		{name: "structured", structured: true, partial: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			sm := state.GetManager()
 			sm.ClearAllSessions()
 			t.Cleanup(sm.ClearAllSessions)
@@ -98,7 +105,12 @@ func TestWrittenSegmentSurvivesNewMessageWhileOneBotReceiptIsPending(t *testing.
 			}()
 			done := make(chan DeliveryResult, 1)
 			go func() {
-				done <- DeliverTurnReply(context.Background(), conn, DeliveryRequest{TurnID: "A", SessionID: sessionID, UserID: 42, UserRevision: revision, Reply: reply})
+				request := DeliveryRequest{TurnID: "A", SessionID: sessionID, UserID: 42, UserRevision: revision, Reply: "first"}
+				if tc.structured {
+					request.Reply = "first\nsecond"
+					request.Segments = []DeliverySegment{{Text: "first"}, {Text: "second"}}
+				}
+				done <- DeliverTurnReply(context.Background(), conn, request)
 			}()
 			select {
 			case <-written:
@@ -123,7 +135,7 @@ func TestWrittenSegmentSurvivesNewMessageWhileOneBotReceiptIsPending(t *testing.
 			select {
 			case result := <-done:
 				wantStatus := DeliveryResultDelivered
-				if strings.Contains(reply, "$") {
+				if tc.partial {
 					wantStatus = DeliveryResultPartial
 				}
 				if result.Status != wantStatus || !result.FirstCommitted || result.DeliveredCount != 1 || result.DeliveredContent != "first" || result.Items[0].MessageID != 9001 {
@@ -251,7 +263,14 @@ func TestApplyDeliveryToIntentPausesAfterRetryLimit(t *testing.T) {
 func TestDeliverReplyCancelledBeforeFirstItem(t *testing.T) {
 	cancel := make(chan struct{})
 	close(cancel)
-	result := DeliverReply(context.Background(), nil, DeliveryRequest{Reply: "第一句$第二句", Cancel: cancel})
+	result := DeliverReply(context.Background(), nil, DeliveryRequest{
+		Reply: "第一句\n第二句",
+		Segments: []DeliverySegment{
+			{Text: "第一句"},
+			{Text: "第二句"},
+		},
+		Cancel: cancel,
+	})
 	if result.Status != DeliveryResultCancelled || result.FirstCommitted {
 		t.Fatalf("unexpected cancelled delivery result: %#v", result)
 	}

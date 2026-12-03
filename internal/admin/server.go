@@ -58,6 +58,7 @@ type configResponse struct {
 	AITimeout                         int                  `json:"aiTimeout"`
 	AIRetryCount                      int                  `json:"aiRetryCount"`
 	AIRateLimit                       int                  `json:"aiRateLimit"`
+	AIMaxConcurrency                  int                  `json:"aiMaxConcurrency"`
 	AITopP                            float32              `json:"aiTopP"`
 	AIPromptRaw                       string               `json:"aiPromptRaw"`
 	AllowCharacterIdentityExplanation bool                 `json:"allowCharacterIdentityExplanation"`
@@ -102,17 +103,18 @@ type PromptPreview struct {
 }
 
 type aiProfileResponse struct {
-	Name          string  `json:"name"`
-	AIBaseURL     string  `json:"aiBaseUrl"`
-	AIModel       string  `json:"aiModel"`
-	AIKeyMasked   string  `json:"aiKeyMasked"`
-	AIKeySet      bool    `json:"aiKeySet"`
-	AITemperature float32 `json:"aiTemperature"`
-	AIMaxTokens   int     `json:"aiMaxTokens"`
-	AITimeout     int     `json:"aiTimeout"`
-	AIRetryCount  int     `json:"aiRetryCount"`
-	AIRateLimit   int     `json:"aiRateLimit"`
-	AITopP        float32 `json:"aiTopP"`
+	Name             string  `json:"name"`
+	AIBaseURL        string  `json:"aiBaseUrl"`
+	AIModel          string  `json:"aiModel"`
+	AIKeyMasked      string  `json:"aiKeyMasked"`
+	AIKeySet         bool    `json:"aiKeySet"`
+	AITemperature    float32 `json:"aiTemperature"`
+	AIMaxTokens      int     `json:"aiMaxTokens"`
+	AITimeout        int     `json:"aiTimeout"`
+	AIRetryCount     int     `json:"aiRetryCount"`
+	AIRateLimit      int     `json:"aiRateLimit"`
+	AIMaxConcurrency int     `json:"aiMaxConcurrency"`
+	AITopP           float32 `json:"aiTopP"`
 }
 
 type updateConfigRequest struct {
@@ -124,6 +126,7 @@ type updateConfigRequest struct {
 	AITimeout                         int     `json:"aiTimeout"`
 	AIRetryCount                      int     `json:"aiRetryCount"`
 	AIRateLimit                       int     `json:"aiRateLimit"`
+	AIMaxConcurrency                  int     `json:"aiMaxConcurrency"`
 	AITopP                            float32 `json:"aiTopP"`
 	AIPromptRaw                       string  `json:"aiPromptRaw"`
 	AllowCharacterIdentityExplanation bool    `json:"allowCharacterIdentityExplanation"`
@@ -698,15 +701,16 @@ func (s *server) handlePutConfig(c *gin.Context) {
 	}
 
 	targetProfile := config.AIProfile{
-		AIBaseURL:     req.AIBaseURL,
-		AIModel:       req.AIModel,
-		AIKey:         aiKey,
-		AITemperature: req.AITemperature,
-		AIMaxTokens:   req.AIMaxTokens,
-		AITimeout:     req.AITimeout,
-		AIRetryCount:  req.AIRetryCount,
-		AIRateLimit:   req.AIRateLimit,
-		AITopP:        req.AITopP,
+		AIBaseURL:        req.AIBaseURL,
+		AIModel:          req.AIModel,
+		AIKey:            aiKey,
+		AITemperature:    req.AITemperature,
+		AIMaxTokens:      req.AIMaxTokens,
+		AITimeout:        req.AITimeout,
+		AIRetryCount:     req.AIRetryCount,
+		AIRateLimit:      req.AIRateLimit,
+		AIMaxConcurrency: req.AIMaxConcurrency,
+		AITopP:           req.AITopP,
 	}
 	if err := config.ValidateAIProfile(targetProfile); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -748,6 +752,7 @@ func (s *server) handlePutConfig(c *gin.Context) {
 		"REACT_ALLOW_WRITE_TOOLS":              strconv.FormatBool(req.ReactAllowWriteTools),
 		"REACT_TRACE_MODE":                     strings.TrimSpace(req.ReactTraceMode),
 		"REACT_TOTAL_TIMEOUT_MS":               strconv.Itoa(req.ReactTotalTimeoutMs),
+		"AI_MAX_CONCURRENCY":                   strconv.Itoa(req.AIMaxConcurrency),
 		"ENABLE_WEB_TOOLS":                     strconv.FormatBool(req.EnableWebTools),
 		"WEB_SEARCH_PROVIDER":                  strings.ToLower(strings.TrimSpace(req.WebSearchProvider)),
 		"WEB_SEARCH_ENDPOINT":                  strings.TrimSpace(req.WebSearchEndpoint),
@@ -795,15 +800,16 @@ func (s *server) handleGetAIProfile(c *gin.Context) {
 		config.GetAIConfigFilePath(),
 		cfg.AiProfile,
 		config.AIProfile{
-			AIBaseURL:     cfg.AiBaseUrl,
-			AIModel:       cfg.AiModel,
-			AIKey:         cfg.AiKEY,
-			AITemperature: cfg.AiTemperature,
-			AIMaxTokens:   cfg.AiMaxTokens,
-			AITimeout:     cfg.AiTimeout,
-			AIRetryCount:  cfg.AiRetryCount,
-			AIRateLimit:   cfg.AiRateLimit,
-			AITopP:        cfg.AiTopP,
+			AIBaseURL:        cfg.AiBaseUrl,
+			AIModel:          cfg.AiModel,
+			AIKey:            cfg.AiKEY,
+			AITemperature:    cfg.AiTemperature,
+			AIMaxTokens:      cfg.AiMaxTokens,
+			AITimeout:        cfg.AiTimeout,
+			AIRetryCount:     cfg.AiRetryCount,
+			AIRateLimit:      cfg.AiRateLimit,
+			AIMaxConcurrency: cfg.AiMaxConcurrency,
+			AITopP:           cfg.AiTopP,
 		},
 	)
 	if err != nil {
@@ -818,17 +824,18 @@ func (s *server) handleGetAIProfile(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, aiProfileResponse{
-		Name:          name,
-		AIBaseURL:     profile.AIBaseURL,
-		AIModel:       profile.AIModel,
-		AIKeyMasked:   maskSecret(profile.AIKey),
-		AIKeySet:      strings.TrimSpace(profile.AIKey) != "",
-		AITemperature: profile.AITemperature,
-		AIMaxTokens:   profile.AIMaxTokens,
-		AITimeout:     profile.AITimeout,
-		AIRetryCount:  profile.AIRetryCount,
-		AIRateLimit:   profile.AIRateLimit,
-		AITopP:        profile.AITopP,
+		Name:             name,
+		AIBaseURL:        profile.AIBaseURL,
+		AIModel:          profile.AIModel,
+		AIKeyMasked:      maskSecret(profile.AIKey),
+		AIKeySet:         strings.TrimSpace(profile.AIKey) != "",
+		AITemperature:    profile.AITemperature,
+		AIMaxTokens:      profile.AIMaxTokens,
+		AITimeout:        profile.AITimeout,
+		AIRetryCount:     profile.AIRetryCount,
+		AIRateLimit:      profile.AIRateLimit,
+		AIMaxConcurrency: profile.AIMaxConcurrency,
+		AITopP:           profile.AITopP,
 	})
 }
 
@@ -1176,15 +1183,16 @@ func (s *server) buildConfigResponse() (configResponse, error) {
 		config.GetAIConfigFilePath(),
 		cfg.AiProfile,
 		config.AIProfile{
-			AIBaseURL:     cfg.AiBaseUrl,
-			AIModel:       cfg.AiModel,
-			AIKey:         cfg.AiKEY,
-			AITemperature: cfg.AiTemperature,
-			AIMaxTokens:   cfg.AiMaxTokens,
-			AITimeout:     cfg.AiTimeout,
-			AIRetryCount:  cfg.AiRetryCount,
-			AIRateLimit:   cfg.AiRateLimit,
-			AITopP:        cfg.AiTopP,
+			AIBaseURL:        cfg.AiBaseUrl,
+			AIModel:          cfg.AiModel,
+			AIKey:            cfg.AiKEY,
+			AITemperature:    cfg.AiTemperature,
+			AIMaxTokens:      cfg.AiMaxTokens,
+			AITimeout:        cfg.AiTimeout,
+			AIRetryCount:     cfg.AiRetryCount,
+			AIRateLimit:      cfg.AiRateLimit,
+			AIMaxConcurrency: cfg.AiMaxConcurrency,
+			AITopP:           cfg.AiTopP,
 		},
 	)
 	if err != nil {
@@ -1222,6 +1230,7 @@ func (s *server) buildConfigResponse() (configResponse, error) {
 		AITimeout:                         cfg.AiTimeout,
 		AIRetryCount:                      cfg.AiRetryCount,
 		AIRateLimit:                       cfg.AiRateLimit,
+		AIMaxConcurrency:                  cfg.AiMaxConcurrency,
 		AITopP:                            cfg.AiTopP,
 		AIPromptRaw:                       cfg.UserPrompt,
 		AllowCharacterIdentityExplanation: cfg.AllowCharacterIdentityExplanation,
@@ -1350,6 +1359,9 @@ func validateUpdateRequest(req updateConfigRequest) error {
 	}
 	if req.AIRateLimit <= 0 {
 		return fmt.Errorf("aiRateLimit must be > 0")
+	}
+	if req.AIMaxConcurrency <= 0 {
+		return fmt.Errorf("aiMaxConcurrency must be > 0")
 	}
 	if req.AITemperature < 0 || req.AITemperature > 2 {
 		return fmt.Errorf("aiTemperature must be in [0,2]")

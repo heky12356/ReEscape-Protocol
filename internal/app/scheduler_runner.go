@@ -166,7 +166,11 @@ func sendScheduledAgentMessage(ctx context.Context, c *websocket.Conn, scheduler
 			openLoopID = claimedIntent.OpenLoopID
 		}
 	}
-	delivery := service.DeliverTurnReply(ctx, c, service.DeliveryRequest{TurnID: turn.RequestID(), SourceTurnID: turn.RequestID(), SessionID: sessionID, UserID: targetUserID, IntentID: intentID, OpenLoopID: openLoopID, Reply: reply, Proactive: true})
+	request := deliveryRequestFromFinalReply(service.DeliveryRequest{
+		TurnID: turn.RequestID(), SourceTurnID: turn.RequestID(), SessionID: sessionID,
+		UserID: targetUserID, IntentID: intentID, OpenLoopID: openLoopID, Proactive: true,
+	}, result.FinalReply)
+	delivery := service.DeliverTurnReply(ctx, c, request)
 	if intentID != "" {
 		if err := service.ApplyDeliveryToIntent(delivery, delivery.FinishedAt); err != nil {
 			utils.Warn("update proactive intent after delivery failed: %v", err)

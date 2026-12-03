@@ -69,15 +69,18 @@ func TestGroupObserverPersistsSilentMessagesAndLearnsWhenDecisionFails(t *testin
 	if err = g.Observe(ctx, unknown); err != nil {
 		t.Fatal(err)
 	}
-	if err = g.process(ctx, nil, 551100); err == nil {
+	if err = g.processInteraction(ctx, nil, 551100); err == nil {
 		t.Fatal("expected decision failure")
+	}
+	if err = g.processLearning(ctx, 551100); err != nil {
+		t.Fatal(err)
 	}
 	events, err := p.GroupEvents(ctx, 551100, 0, 0)
 	if err != nil || len(events) != 1 || events[0].Nickname != "群成员" {
 		t.Fatal(events, err)
 	}
 	progress, err := p.GroupProgress(ctx, 551100)
-	if err != nil || progress.LearnedThrough == 0 || provider.learning != 1 || provider.decisions != 1 {
+	if err != nil || progress.LearnedThrough == 0 || progress.LastDecided.IsZero() || provider.learning != 1 || provider.decisions != 1 {
 		t.Fatalf("learning was blocked by decision failure: %+v %+v %v", progress, provider, err)
 	}
 	if len(sm.GetConversation("group:551100")) != 1 || len(sm.GetConversation("private:17")) != 0 {
@@ -98,7 +101,7 @@ func TestGroupObserverPersistsSilentMessagesAndLearnsWhenDecisionFails(t *testin
 	if err = g.Observe(ctx, addressed); err != nil {
 		t.Fatal(err)
 	}
-	if err = g.process(ctx, nil, 551100); err == nil {
+	if err = g.processInteraction(ctx, nil, 551100); err == nil {
 		t.Fatal("expected unavailable reply runtime")
 	}
 	retryProgress, err := p.GroupProgress(ctx, 551100)
@@ -108,5 +111,105 @@ func TestGroupObserverPersistsSilentMessagesAndLearnsWhenDecisionFails(t *testin
 	unknownEvents, _ := p.GroupEvents(ctx, 999, 0, 0)
 	if len(unknownEvents) != 0 {
 		t.Fatal("observed a nonconfigured group")
+	}
+}
+
+func TestGroupPreviousMessageTimesExcludeCurrentTurn(t *testing.T) {
+	base := time.Date(2026, 12, 3, 19, 0, 0, 0, time.UTC)
+	events := []storage.GroupEvent{
+		{Sequence: 1, Role: "user", At: base},
+		{Sequence: 2, Role: "assistant", At: base.Add(time.Minute)},
+		{Sequence: 3, Role: "user", At: base.Add(2 * time.Minute)},
+		{Sequence: 4, Role: "assistant", At: base.Add(3 * time.Minute)},
+		{Sequence: 5, Role: "user", At: base.Add(4 * time.Minute)},
+	}
+	user, assistant, interaction := groupPreviousMessageTimes(events, 5)
+	if !user.Equal(events[2].At) || !assistant.Equal(events[3].At) || !interaction.Equal(events[3].At) {
+		t.Fatalf("unexpected previous group times: user=%s assistant=%s interaction=%s", user, assistant, interaction)
+	}
+}
+
+func TestFailedAddressedGroupReplyBacksOffAndAllowsNewMention(t *testing.T) {
+	cfg := config.GetConfig()
+	previous := *cfg
+	t.Cleanup(func() { *cfg = previous })
+	cfg.GroupChat = config.DefaultGroupChatConfig()
+	cfg.GroupChat.Groups = []config.GroupPolicy{{ID: 551103, Observe: true}}
+	p, err := storage.OpenPersistence(storage.PersistenceOptions{Backend: "sqlite", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	g := NewGroupChatManager(p, nil, nil)
+	now := time.Date(2026, 12, 3, 21, 55, 0, 0, time.UTC)
+	events := []storage.GroupEvent{{Sequence: 1, GroupID: 551103, UserID: 17, Role: "user", Mentions: []int64{88}, SelfID: 88}}
+	progress := storage.GroupProgress{}
+	for _, step := range []struct {
+		after   time.Duration
+		wantErr bool
+	}{
+		{0, true},
+		{5 * time.Second, false},
+		{31 * time.Second, true},
+		{61 * time.Second, false},
+		{92 * time.Second, true},
+	} {
+		progress, err = g.decideReply(context.Background(), nil, nil, 551103, events, nil, progress, now.Add(step.after))
+		if (err != nil) != step.wantErr || progress.DecidedThrough != 0 {
+			t.Fatalf("retry at %s consumed pending messages or ignored backoff: %+v %v", step.after, progress, err)
+		}
+	}
+	newMessage := events[0]
+	newMessage.Sequence = 2
+	events = append(events, newMessage)
+	progress, err = g.decideReply(context.Background(), nil, nil, 551103, events, nil, progress, now.Add(93*time.Second))
+	if err == nil || progress.DecidedThrough != 0 {
+		t.Fatalf("a new mention was blocked by the previous message's failure: %+v %v", progress, err)
+	}
+	g.recordReplyAttempt(551103, 2, false, now.Add(92*time.Second))
+	if g.replyRetryPending(551103, 2, now.Add(93*time.Second)) {
+		t.Fatal("successful or attempted delivery did not clear the retry delay")
+	}
+}
+
+func TestAutonomousCooldownKeepsMessagesPending(t *testing.T) {
+	ctx := context.Background()
+	cfg := config.GetConfig()
+	old := *cfg
+	t.Cleanup(func() { *cfg = old })
+	cfg.GroupChat = config.DefaultGroupChatConfig()
+	cfg.GroupChat.Autonomous = true
+	cfg.GroupChat.Groups = []config.GroupPolicy{{ID: 551101, Observe: true, Learn: true, Participate: true}}
+
+	p, err := storage.OpenPersistence(storage.PersistenceOptions{Backend: "sqlite", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	now := time.Date(2026, 12, 3, 19, 27, 36, 0, time.UTC)
+	g := NewGroupChatManager(p, nil, nil)
+	progress := storage.GroupProgress{LastReplied: now.Add(-10 * time.Second)}
+	events := []storage.GroupEvent{{Sequence: 64, GroupID: 551101, UserID: 17, Role: "user", At: now, Text: "没事喊喊你"}}
+	got, err := g.decideReply(ctx, nil, nil, 551101, events, nil, progress, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DecidedThrough != 0 || !got.LastDecided.IsZero() {
+		t.Fatalf("cooldown consumed pending message: %+v", got)
+	}
+}
+
+func TestAutonomousReplyQuotaCountsRepliesAndExcludesAddressedTurns(t *testing.T) {
+	now := time.Date(2026, 12, 3, 19, 30, 44, 0, time.UTC)
+	events := []storage.GroupEvent{
+		{Sequence: 1, Role: "user", UserID: 17, SelfID: 88, Mentions: []int64{88}, At: now.Add(-2 * time.Minute)},
+		{Sequence: 2, Role: "assistant", At: now.Add(-110 * time.Second)},
+		{Sequence: 3, Role: "assistant", At: now.Add(-109 * time.Second)},
+		{Sequence: 4, Role: "user", UserID: 17, SelfID: 88, At: now.Add(-time.Minute)},
+		{Sequence: 5, Role: "assistant", At: now.Add(-59 * time.Second)},
+		{Sequence: 6, Role: "assistant", At: now.Add(-58 * time.Second)},
+	}
+	if got := countAutonomousGroupReplies(events, map[int64]bool{}, now); got != 1 {
+		t.Fatalf("expected one autonomous reply, got %d", got)
 	}
 }

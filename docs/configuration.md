@@ -17,7 +17,7 @@
 
 ## AI 和角色
 
-`AI_CONFIG_FILE` 指向 profile 文件，`AI_PROFILE` 选择 active profile。profile 中维护 `aiBaseUrl`、`aiModel`、`aiKey`、温度、token 上限和超时等参数。
+`AI_CONFIG_FILE` 指向 profile 文件，`AI_PROFILE` 选择 active profile。profile 中维护 `aiBaseUrl`、`aiModel`、`aiKey`、温度、token 上限、超时、每分钟请求上限和 `aiMaxConcurrency` 同时在途请求上限。环境变量 `AI_MAX_CONCURRENCY` 默认 `4`，旧 profile 缺少该字段时自动使用默认值。
 
 `CHARACTER` 选择 `config/character/<name>.json`。角色文件负责身份、语气、边界和示例回复，不承担工具权限策略。
 
@@ -77,7 +77,7 @@ SQLITE_BUSY_TIMEOUT_MS=5000
 
 机器人运行时固定使用 SQLite，旧配置中的 file 选择在启动时升级为 sqlite。数据库路径、数据目录和超时在启动时建立活动 Store，修改这些设置需要重启；运行时尝试切换后端会拒绝重载。
 
-启动时自动导入 DATA_DIR 中已知的旧 JSON 快照（数据库已存在的同名记录优先），保留原文件供核对，之后仅写数据库。需要显式创建新库的离线迁移仍可使用 `datactl migrate-json`。群观察、学习和人格范围由控制台设置保存到 `GROUP_CHAT_CONFIG`，详见[群聊与人格学习](./group-chat.md)。
+启动时自动导入 DATA_DIR 中已知的旧 JSON 快照（数据库已存在的同名记录优先），保留原文件供核对，之后仅写数据库。需要显式创建新库的离线迁移仍可使用 `datactl migrate-json`。群观察、学习和人格范围由控制台设置保存到 `GROUP_CHAT_CONFIG`；跨话题冷却使用 `cooldownSeconds`，同线程短续话窗口使用 `threadFollowupWindowSeconds`。详见[群聊与人格学习](./group-chat.md)。
 
 `SQLITE_BACKUP_DIR` 用于异步整库备份产物；普通 ZIP 导出不包含该目录。数据库路径无论在 DATA_DIR 内外，均通过独立锁保护；DATA_DIR 也有运行锁。运行中的机器人会拒绝离线迁移或恢复，最后刷盘和数据库关闭后才释放锁。
 

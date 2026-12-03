@@ -24,6 +24,7 @@ const defaults = {
   learnIntervalSeconds: 300,
   decisionIntervalSeconds: 15,
   cooldownSeconds: 90,
+  threadFollowupWindowSeconds: 120,
   maxRepliesPerHour: 6,
   personalityMode: 'off'
 };

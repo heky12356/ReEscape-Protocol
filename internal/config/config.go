@@ -65,12 +65,13 @@ type Config struct {
 	ProactiveUserMessageGraceMs int     // 用户消息保护窗口(毫秒)
 
 	// AI配置增强
-	AiTemperature float32 // AI温度参数
-	AiMaxTokens   int     // 最大token数
-	AiTimeout     int     // AI请求超时(秒)
-	AiRetryCount  int     // AI请求重试次数
-	AiRateLimit   int     // AI请求速率限制(每分钟)
-	AiTopP        float32 // AI top_p参数
+	AiTemperature    float32 // AI温度参数
+	AiMaxTokens      int     // 最大token数
+	AiTimeout        int     // AI请求超时(秒)
+	AiRetryCount     int     // AI请求重试次数
+	AiRateLimit      int     // AI请求速率限制(每分钟)
+	AiMaxConcurrency int     // AI同时在途请求上限
+	AiTopP           float32 // AI top_p参数
 
 	// 日志配置
 	LogLevel       string // 日志级别
@@ -106,7 +107,7 @@ type Config struct {
 	EnableImageAssetReply        bool   // 启用图片素材回复
 	ImageAssetDir                string // 图片素材目录
 	ImageAssetIndexFile          string // 图片素材索引文件
-	EnableSpaceSegmentDelimiter  bool   // 允许将空格视为回复分段符
+	EnableSpaceSegmentDelimiter  bool   // 兼容旧配置；分段由 submit_chat_reply 与规则兜底决定
 	ContextRecentTurns           int    // prompt 中保留的最近 turn 数
 	ContextSummaryMaxTurns       int    // rolling summary 覆盖的历史 turn 上限
 	ContextOpenLoopLimit         int    // prompt 中注入的 open loop 数量
@@ -241,6 +242,7 @@ func init() {
 	config.AiTimeout = getIntEnv("AI_TIMEOUT", 30)
 	config.AiRetryCount = getIntEnv("AI_RETRY_COUNT", 3)
 	config.AiRateLimit = getIntEnv("AI_RATE_LIMIT", 20)
+	config.AiMaxConcurrency = getIntEnv("AI_MAX_CONCURRENCY", 4)
 	config.AiTopP = float32(getFloatEnv("AI_TOP_P", 0.9))
 
 	if err := loadActiveAIProfileIntoConfig(); err != nil {
@@ -485,18 +487,15 @@ func normalizeTavilyTopic(value string) string {
 }
 
 func buildBasePrompt(enableSpaceSegmentDelimiter bool) string {
-	segmentInstruction := `1. 回复时优先使用 "$" 作为分段标记；也可以使用换行分段，单个换行或空行都会拆成独立消息，每段内容应该简短自然`
-	replyFormatExample := "第一段内容$第二段内容$第三段内容 或 第一段内容\n第二段内容\n第三段内容"
-	if enableSpaceSegmentDelimiter {
-		segmentInstruction = `1. 回复时优先使用 "$" 作为分段标记；也可以使用换行分段，单个换行或空行都会拆成独立消息；没有 "$" 或换行时，也可以用空格隔开各段`
-		replyFormatExample = "第一段内容$第二段内容$第三段内容 或 第一段内容\n第二段内容\n第三段内容 或 第一段内容 第二段内容 第三段内容"
-	}
+	_ = enableSpaceSegmentDelimiter
+	segmentInstruction := `1. 所有最终回复必须调用 submit_chat_reply，并使用 segments 数组按自然聊天语义明确表示每一段。普通文本中的 "$"、单个换行和空行都属于正文，不会被自动拆段`
+	replyFormatExample := `submit_chat_reply({"segments":[{"text":"第一段内容"},{"text":"第二段内容"},{"text":"第三段内容"}]})`
 
 	return strings.TrimSpace(`
 	【技术指令】
 	0. 注意将无意义的乱码去掉
 	` + segmentInstruction + `
-	2. 每段长度控制在50字以内
+	2. 普通聊天每段建议控制在50字以内；代码、命令、公式、列表和引用可以作为一个完整消息原样发送
 	3. 分段应该符合语义完整性
 	4. 避免在一个完整的句子中间分段，例如逗号 \,\ 处。尽量在句号之后分段 
 	5. 不要使用表情

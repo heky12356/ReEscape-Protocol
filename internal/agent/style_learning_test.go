@@ -37,6 +37,12 @@ func (p *runtimeStyleProvider) Complete(_ context.Context, req openai.ChatComple
 		if p.broken {
 			content = "invalid json"
 		}
+	} else {
+		arguments, _ := json.Marshal(map[string]any{"segments": []map[string]string{{"text": content}}})
+		return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{
+			Role: "assistant", ToolCalls: []openai.ToolCall{{ID: fmt.Sprintf("reply-%d", len(p.requests)), Type: openai.ToolTypeFunction,
+				Function: openai.FunctionCall{Name: SubmitChatReplyToolName, Arguments: string(arguments)}}},
+		}}}}, nil
 	}
 	return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{Role: "assistant", Content: content}, FinishReason: openai.FinishReasonStop}}}, nil
 }

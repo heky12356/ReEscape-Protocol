@@ -59,6 +59,42 @@ func TestGroupLearningUsesIndependentHumanSourcesAndScopedRecall(t *testing.T) {
 	}
 }
 
+func TestGroupLearningSkipsMentionOnlyBatches(t *testing.T) {
+	o, p := setupStyleAnalysis(t, func(context.Context, openai.ChatCompletionRequest) (string, error) {
+		t.Fatal("mention-only batch reached the learning model")
+		return "", nil
+	})
+	cfg := config.GetConfig()
+	cfg.GroupChat = config.DefaultGroupChatConfig()
+	cfg.GroupChat.Groups = []config.GroupPolicy{{ID: 884412, Observe: true, Learn: true}}
+	event := storage.GroupEvent{Sequence: 61, GroupID: 884412, MessageID: 144, UserID: 7, Role: "user", Text: "@小白"}
+	if err := AnalyzeGroupExpressions(context.Background(), o, 884412, []storage.GroupEvent{event}); err != nil {
+		t.Fatal(err)
+	}
+	if p.calls != 0 {
+		t.Fatalf("expected zero learning calls, got %d", p.calls)
+	}
+}
+
+func TestGroupLearningMarksLowConfidenceBatchProcessed(t *testing.T) {
+	const gid = 884413
+	o, p := setupStyleAnalysis(t, func(context.Context, openai.ChatCompletionRequest) (string, error) {
+		return `{"expressions":[{"kind":"observation","key":"ping","dimension":"scene:群聊","rule":"简短确认在线","example":"在不在","source":"在不在","source_sequence":73,"confidence":0.4,"cues":["在吗"],"avoid":"正式沟通","target_ids":[]}],"personality":[]}`, nil
+	})
+	cfg := config.GetConfig()
+	cfg.GroupChat = config.DefaultGroupChatConfig()
+	cfg.GroupChat.Groups = []config.GroupPolicy{{ID: gid, Observe: true, Learn: true}}
+	event := storage.GroupEvent{Sequence: 73, GroupID: gid, MessageID: 156, UserID: 7, Role: "user", Text: "在不在"}
+	for range 2 {
+		if err := AnalyzeGroupExpressions(context.Background(), o, gid, []storage.GroupEvent{event}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.calls != 1 {
+		t.Fatalf("processed low-confidence batch %d times", p.calls)
+	}
+}
+
 func TestGroupLearningInputFitsSmallWindowsWithoutChangingStoredSources(t *testing.T) {
 	cfg := *config.GetConfig()
 	cfg.GroupChat = config.DefaultGroupChatConfig()

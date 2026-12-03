@@ -16,7 +16,6 @@ import (
 	"project-yume/internal/domain/intent"
 	"project-yume/internal/eventlog"
 	"project-yume/internal/metrics"
-	"project-yume/internal/model"
 	"project-yume/internal/state"
 	"project-yume/internal/utils"
 
@@ -48,6 +47,8 @@ type DeliveryItemResult struct {
 	Kind        string
 	Status      DeliveryStatus
 	MessageID   int64
+	ReplyTo     int64
+	Mentions    []int64
 	StartedAt   time.Time
 	DeliveredAt time.Time
 	Error       string
@@ -79,18 +80,25 @@ type DeliveryResult struct {
 }
 
 type DeliveryRequest struct {
-	GroupID      int64
-	TurnID       string
-	SourceTurnID string
-	SessionID    string
-	UserID       int64
-	UserRevision uint64
-	IntentID     string
-	OpenLoopID   string
-	Reply        string
-	Proactive    bool
-	Cancel       <-chan struct{}
-	EventStore   eventlog.Store
+	GroupID          int64
+	TurnID           string
+	SourceTurnID     string
+	SessionID        string
+	UserID           int64
+	UserRevision     uint64
+	IntentID         string
+	OpenLoopID       string
+	Reply            string
+	Segments         []DeliverySegment
+	ReplyToMessageID int64
+	Proactive        bool
+	Cancel           <-chan struct{}
+	EventStore       eventlog.Store
+}
+
+type DeliverySegment struct {
+	Text     string
+	Mentions []int64
 }
 
 // ApplyDeliveryToIntent records the business outcome of a delivery without
@@ -191,7 +199,7 @@ func DeliverTurnReply(ctx context.Context, conn *websocket.Conn, request Deliver
 	}()
 
 	result := DeliverReply(deliveryCtx, conn, request)
-	updateInterruptedReply(request.SessionID, request.TurnID, request.Reply, result)
+	updateInterruptedReply(request, result)
 	return result
 }
 
@@ -235,7 +243,10 @@ func DeliverReply(ctx context.Context, conn *websocket.Conn, request DeliveryReq
 		ctx = context.Background()
 	}
 	started := time.Now()
-	items := ParseOutboundMessages(request.Reply)
+	items := requestOutboundMessages(request)
+	for i := range items {
+		items[i].Index = i
+	}
 	result := DeliveryResult{
 		DeliveryID:   request.TurnID,
 		TurnID:       request.TurnID,
@@ -269,7 +280,11 @@ func DeliverReply(ctx context.Context, conn *websocket.Conn, request DeliveryReq
 		if item.Kind == "image" {
 			content = "[图片]"
 		}
-		result.Items[i] = DeliveryItemResult{Index: item.Index, Kind: item.Kind, Status: DeliveryPending, AssetID: item.AssetID, Content: content}
+		result.Items[i] = DeliveryItemResult{
+			Index: item.Index, Kind: item.Kind, Status: DeliveryPending,
+			AssetID: item.AssetID, Content: content,
+			ReplyTo: item.ReplyTo, Mentions: append([]int64(nil), item.Mentions...),
+		}
 	}
 	if len(items) == 0 {
 		result.Status = DeliveryResultEmpty
@@ -318,7 +333,7 @@ func DeliverReply(ctx context.Context, conn *websocket.Conn, request DeliveryReq
 			oneBotText = fmt.Sprintf("[CQ:image,file=%s]", fileValue)
 		}
 		var writtenAt time.Time
-		messageID, err := sendTargetDeliveryItem(ctx, conn, request.UserID, request.GroupID, oneBotText, connect.APIWriteOptions{
+		messageID, err := sendTargetDeliveryItem(ctx, conn, request.UserID, request.GroupID, oneBotText, item.ReplyTo, item.Mentions, connect.APIWriteOptions{
 			Guard: func(write func() error) error {
 				if request.GroupID > 0 {
 					if err := ctx.Err(); err != nil {
@@ -377,10 +392,10 @@ func sendDeliveryItem(ctx context.Context, conn *websocket.Conn, userID int64, m
 }
 
 func sendDeliveryItemWithOptions(ctx context.Context, conn *websocket.Conn, userID int64, message string, options connect.APIWriteOptions) (int64, error) {
-	return sendTargetDeliveryItem(ctx, conn, userID, 0, message, options)
+	return sendTargetDeliveryItem(ctx, conn, userID, 0, message, 0, nil, options)
 }
 
-func sendTargetDeliveryItem(ctx context.Context, conn *websocket.Conn, userID, groupID int64, message string, options connect.APIWriteOptions) (int64, error) {
+func sendTargetDeliveryItem(ctx context.Context, conn *websocket.Conn, userID, groupID int64, message string, replyTo int64, mentions []int64, options connect.APIWriteOptions) (int64, error) {
 	if err := contextErr(ctx); err != nil {
 		return 0, err
 	}
@@ -393,10 +408,11 @@ func sendTargetDeliveryItem(ctx context.Context, conn *websocket.Conn, userID, g
 		}
 	}
 	action := "send_private_msg"
-	var params any = model.UserMessageParams{User_id: userID, Message: message}
+	messagePayload := buildOneBotMessagePayload(message, replyTo, mentions)
+	var params any = map[string]any{"user_id": userID, "message": messagePayload}
 	if groupID > 0 {
 		action = "send_group_msg"
-		params = map[string]any{"group_id": groupID, "message": message}
+		params = map[string]any{"group_id": groupID, "message": messagePayload}
 	}
 	resp, err := connect.CallAPIContext(ctx, conn, action, params, options)
 	if err != nil {
@@ -410,6 +426,40 @@ func sendTargetDeliveryItem(ctx context.Context, conn *websocket.Conn, userID, g
 		return 0, err
 	}
 	return parseMessageID(resp.Data), nil
+}
+
+func buildOneBotMessagePayload(text string, replyTo int64, mentions []int64) any {
+	if replyTo <= 0 && len(mentions) == 0 {
+		return text
+	}
+	segments := make([]map[string]any, 0, 2+len(mentions))
+	if replyTo > 0 {
+		segments = append(segments, map[string]any{
+			"type": "reply",
+			"data": map[string]any{"id": strconv.FormatInt(replyTo, 10)},
+		})
+	}
+	for _, userID := range mentions {
+		if userID <= 0 {
+			continue
+		}
+		segments = append(segments, map[string]any{
+			"type": "at",
+			"data": map[string]any{"qq": strconv.FormatInt(userID, 10)},
+		})
+	}
+	segments = append(segments, map[string]any{
+		"type": "text",
+		"data": map[string]any{"text": text},
+	})
+	return segments
+}
+
+func requestOutboundMessages(request DeliveryRequest) []OutboundMessage {
+	if len(request.Segments) > 0 {
+		return ParseStructuredOutboundMessages(request.Segments, request.ReplyToMessageID)
+	}
+	return ParseOutboundMessages(request.Reply)
 }
 
 // deliverItem sends one already-expanded outbound message. DeliverReply is
@@ -580,7 +630,9 @@ func parseMessageID(data json.RawMessage) int64 {
 	return number
 }
 
-func updateInterruptedReply(sessionID, turnID, original string, result DeliveryResult) {
+func updateInterruptedReply(request DeliveryRequest, result DeliveryResult) {
+	sessionID := request.SessionID
+	turnID := request.TurnID
 	if result.Status == DeliveryResultDelivered {
 		state.GetManager().ClearInterruptedReply(sessionID, "resumed")
 		return
@@ -589,7 +641,7 @@ func updateInterruptedReply(sessionID, turnID, original string, result DeliveryR
 		return
 	}
 
-	items := ParseOutboundMessages(original)
+	items := requestOutboundMessages(request)
 	delivered := make([]string, 0)
 	undelivered := make([]string, 0)
 	for index, item := range items {

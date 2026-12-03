@@ -21,14 +21,18 @@ const (
 	defaultAITimeoutSeconds = 30
 	defaultMaxRetryCount    = 3
 	defaultRateLimitRPM     = 20
+	defaultMaxConcurrency   = 4
 	baseRetryDelay          = 500 * time.Millisecond
 	maxRetryDelay           = 8 * time.Second
 )
 
 var (
-	aiLimiterOnce sync.Once
-	aiLimiter     *tokenBucketLimiter
-	aiLimiterMu   sync.Mutex
+	aiLimiterOnce            sync.Once
+	aiLimiter                *tokenBucketLimiter
+	aiLimiterMu              sync.Mutex
+	aiConcurrencyLimiterOnce sync.Once
+	aiConcurrencyLimiter     chan struct{}
+	aiConcurrencyLimiterMu   sync.Mutex
 )
 
 type aiTraceMeta struct {
@@ -100,6 +104,50 @@ func ResetRateLimiter() {
 	defer aiLimiterMu.Unlock()
 	aiLimiter = nil
 	aiLimiterOnce = sync.Once{}
+}
+
+func newAIConcurrencyLimiter(maxConcurrency int) chan struct{} {
+	if maxConcurrency <= 0 {
+		return nil
+	}
+	return make(chan struct{}, maxConcurrency)
+}
+
+func getAIConcurrencyLimiter() chan struct{} {
+	aiConcurrencyLimiterMu.Lock()
+	defer aiConcurrencyLimiterMu.Unlock()
+
+	aiConcurrencyLimiterOnce.Do(func() {
+		maxConcurrency := config.GetConfig().AiMaxConcurrency
+		if maxConcurrency <= 0 {
+			maxConcurrency = defaultMaxConcurrency
+		}
+		aiConcurrencyLimiter = newAIConcurrencyLimiter(maxConcurrency)
+	})
+	return aiConcurrencyLimiter
+}
+
+func ResetAIConcurrencyLimiter() {
+	aiConcurrencyLimiterMu.Lock()
+	defer aiConcurrencyLimiterMu.Unlock()
+	aiConcurrencyLimiter = nil
+	aiConcurrencyLimiterOnce = sync.Once{}
+}
+
+func acquireAIConcurrency(ctx context.Context, timeout time.Duration) (func(), error) {
+	limiter := getAIConcurrencyLimiter()
+	if limiter == nil {
+		return func() {}, nil
+	}
+
+	waitCtx, cancelWait := context.WithTimeout(ctx, timeout)
+	defer cancelWait()
+	select {
+	case limiter <- struct{}{}:
+		return func() { <-limiter }, nil
+	case <-waitCtx.Done():
+		return nil, waitCtx.Err()
+	}
 }
 
 func backoffDelay(attempt int) time.Duration {
@@ -209,15 +257,22 @@ func createChatCompletionWithPolicy(ctx context.Context, request openai.ChatComp
 			}
 		}
 
+		releaseConcurrency, err := acquireAIConcurrency(ctx, timeout)
+		if err != nil {
+			utils.LogAIRaw(trace.Kind, "error", trace.RequestID, attempt, nil, err)
+			return openai.ChatCompletionResponse{}, fmt.Errorf("wait concurrency limiter failed: %w", err)
+		}
 		attemptCtx, cancelAttempt := context.WithTimeout(ctx, timeout)
 		client := getClient()
 		if client == nil {
+			releaseConcurrency()
 			cancelAttempt()
 			err := fmt.Errorf("ai client is not initialized")
 			utils.LogAIRaw(trace.Kind, "error", trace.RequestID, attempt, nil, err)
 			return openai.ChatCompletionResponse{}, err
 		}
 		resp, lastErr = client.CreateChatCompletion(attemptCtx, request)
+		releaseConcurrency()
 		cancelAttempt()
 
 		if lastErr == nil {

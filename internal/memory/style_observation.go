@@ -57,6 +57,37 @@ type StyleSignal struct {
 	TargetIDs       []string `json:"target_ids,omitempty"`
 }
 
+// UnmarshalJSON accepts the provider's occasional string form for avoid while
+// preserving the normalized []string representation used by validation.
+func (s *StyleSignal) UnmarshalJSON(data []byte) error {
+	type alias StyleSignal
+	aux := struct {
+		*alias
+		Avoid json.RawMessage `json:"avoid"`
+	}{alias: (*alias)(s)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	if len(aux.Avoid) == 0 || string(aux.Avoid) == "null" {
+		return nil
+	}
+	var values []string
+	if err := json.Unmarshal(aux.Avoid, &values); err == nil {
+		s.Avoid = values
+		return nil
+	}
+	var value string
+	if err := json.Unmarshal(aux.Avoid, &value); err != nil {
+		return err
+	}
+	if strings.TrimSpace(value) != "" {
+		s.Avoid = []string{value}
+	} else {
+		s.Avoid = nil
+	}
+	return nil
+}
+
 func styleScope(item LearnedStyle) string {
 	data, _ := json.Marshal([]any{item.Character, item.UserID, item.SessionID})
 	return string(data)

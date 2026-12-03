@@ -12,15 +12,16 @@ import (
 const defaultAIConfigFilePath = "./config/ai_profiles.json"
 
 type AIProfile struct {
-	AIBaseURL     string  `json:"aiBaseUrl"`
-	AIModel       string  `json:"aiModel"`
-	AIKey         string  `json:"aiKey"`
-	AITemperature float32 `json:"aiTemperature"`
-	AIMaxTokens   int     `json:"aiMaxTokens"`
-	AITimeout     int     `json:"aiTimeout"`
-	AIRetryCount  int     `json:"aiRetryCount"`
-	AIRateLimit   int     `json:"aiRateLimit"`
-	AITopP        float32 `json:"aiTopP"`
+	AIBaseURL        string  `json:"aiBaseUrl"`
+	AIModel          string  `json:"aiModel"`
+	AIKey            string  `json:"aiKey"`
+	AITemperature    float32 `json:"aiTemperature"`
+	AIMaxTokens      int     `json:"aiMaxTokens"`
+	AITimeout        int     `json:"aiTimeout"`
+	AIRetryCount     int     `json:"aiRetryCount"`
+	AIRateLimit      int     `json:"aiRateLimit"`
+	AIMaxConcurrency int     `json:"aiMaxConcurrency"`
+	AITopP           float32 `json:"aiTopP"`
 }
 
 type AIProfileSet struct {
@@ -192,6 +193,9 @@ func ValidateAIProfile(profile AIProfile) error {
 	if profile.AIRateLimit <= 0 {
 		return fmt.Errorf("aiRateLimit must be > 0")
 	}
+	if profile.AIMaxConcurrency <= 0 {
+		return fmt.Errorf("aiMaxConcurrency must be > 0")
+	}
 	if profile.AITemperature < 0 || profile.AITemperature > 2 {
 		return fmt.Errorf("aiTemperature must be in [0,2]")
 	}
@@ -204,15 +208,16 @@ func ValidateAIProfile(profile AIProfile) error {
 func loadActiveAIProfileIntoConfig() error {
 	fallbackName := normalizeAIProfileName(firstNonBlank(os.Getenv("AI_PROFILE"), config.AiProfile, "default"))
 	fallbackProfile := normalizeAIProfile(AIProfile{
-		AIBaseURL:     firstNonBlank(os.Getenv("AI_BASEURL"), config.AiBaseUrl),
-		AIModel:       firstNonBlank(os.Getenv("AI_MODEL"), config.AiModel),
-		AIKey:         firstNonBlank(os.Getenv("AI_KEY"), config.AiKEY),
-		AITemperature: float32(getFloatEnv("AI_TEMPERATURE", float64(config.AiTemperature))),
-		AIMaxTokens:   getIntEnv("AI_MAX_TOKENS", config.AiMaxTokens),
-		AITimeout:     getIntEnv("AI_TIMEOUT", config.AiTimeout),
-		AIRetryCount:  getIntEnv("AI_RETRY_COUNT", config.AiRetryCount),
-		AIRateLimit:   getIntEnv("AI_RATE_LIMIT", config.AiRateLimit),
-		AITopP:        float32(getFloatEnv("AI_TOP_P", float64(config.AiTopP))),
+		AIBaseURL:        firstNonBlank(os.Getenv("AI_BASEURL"), config.AiBaseUrl),
+		AIModel:          firstNonBlank(os.Getenv("AI_MODEL"), config.AiModel),
+		AIKey:            firstNonBlank(os.Getenv("AI_KEY"), config.AiKEY),
+		AITemperature:    float32(getFloatEnv("AI_TEMPERATURE", float64(config.AiTemperature))),
+		AIMaxTokens:      getIntEnv("AI_MAX_TOKENS", config.AiMaxTokens),
+		AITimeout:        getIntEnv("AI_TIMEOUT", config.AiTimeout),
+		AIRetryCount:     getIntEnv("AI_RETRY_COUNT", config.AiRetryCount),
+		AIRateLimit:      getIntEnv("AI_RATE_LIMIT", config.AiRateLimit),
+		AIMaxConcurrency: getIntEnv("AI_MAX_CONCURRENCY", config.AiMaxConcurrency),
+		AITopP:           float32(getFloatEnv("AI_TOP_P", float64(config.AiTopP))),
 	})
 
 	path := GetAIConfigFilePath()
@@ -247,6 +252,7 @@ func loadActiveAIProfileIntoConfig() error {
 	config.AiTimeout = profile.AITimeout
 	config.AiRetryCount = profile.AIRetryCount
 	config.AiRateLimit = profile.AIRateLimit
+	config.AiMaxConcurrency = profile.AIMaxConcurrency
 	config.AiTopP = profile.AITopP
 	return nil
 }
@@ -297,6 +303,9 @@ func normalizeAIProfile(profile AIProfile) AIProfile {
 	}
 	if profile.AIRateLimit <= 0 {
 		profile.AIRateLimit = 20
+	}
+	if profile.AIMaxConcurrency <= 0 {
+		profile.AIMaxConcurrency = 4
 	}
 	if profile.AITopP < 0 {
 		profile.AITopP = 0.9

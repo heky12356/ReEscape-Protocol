@@ -1,11 +1,22 @@
 package memory
 
 import (
+	"encoding/json"
 	"fmt"
 	"project-yume/internal/storage"
 	"strings"
 	"testing"
 )
+
+func TestStyleSignalAcceptsStringAvoid(t *testing.T) {
+	var signal StyleSignal
+	if err := json.Unmarshal([]byte(`{"kind":"observation","key":"ping","dimension":"scene:群聊","rule":"简短招呼","source":"在不在","avoid":"正式工作沟通","cues":["在吗"],"confidence":0.9}`), &signal); err != nil {
+		t.Fatal(err)
+	}
+	if len(signal.Avoid) != 1 || signal.Avoid[0] != "正式工作沟通" {
+		t.Fatalf("unexpected avoid value: %#v", signal.Avoid)
+	}
+}
 
 func commitStyleTest(t *testing.T, sm *StyleManager, turn string, signals ...StyleSignal) {
 	t.Helper()

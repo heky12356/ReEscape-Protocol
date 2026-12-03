@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"project-yume/internal/agent"
@@ -29,7 +30,8 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 	pipeline *inbound.Pipeline, agentRuntime *agent.RuntimeHandle, eventStore eventlog.Store,
 	naturalScheduler *scheduler.NaturalScheduler, ctx context.Context,
 ) {
-	cfg := config.GetConfig()
+	var workers sync.WaitGroup
+	defer workers.Wait()
 
 	for {
 		select {
@@ -129,117 +131,138 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 				continue
 			}
 
-			state.GetManager().EnsureSession(sessionID, msg.User_id, msg.Group_id, msg.Type)
-			messageCtx.UserRevision = state.GetManager().BeginUserTurnRevision(sessionID, msg.UserRevision, startedAt)
-			userTurnEnded := false
-			endUserTurn := func() {
-				if userTurnEnded {
-					return
-				}
-				state.GetManager().EndUserTurnRevision(sessionID, messageCtx.UserRevision, time.Now())
-				userTurnEnded = true
-			}
-			appendTurnGateEvent(ctx, eventStore, "user_turn_started", sessionID, msg.User_id, map[string]any{
-				"request_id": messageCtx.RequestID,
-				"message_id": msg.MessageID,
-			})
-			timing := state.GetManager().GetTimingSnapshot(sessionID)
-			messageCtx.PreviousUserMessageAt = timing.LastUserMessageAt
-			messageCtx.PreviousAssistantMessageAt = timing.LastAssistantMessageAt
-			messageCtx.PreviousInteractionAt = timing.LastInteractionAt
-			previousConversation := state.GetManager().GetConversation(sessionID)
-			recordIncomingConversationTurn(messageCtx)
-			service.IngestUserMemory(msg.User_id, sessionID, messageCtx.Message, previousConversation)
-			if naturalScheduler != nil && !state.GetManager().GetProactiveSchedule(sessionID).Manual {
-				naturalScheduler.RescheduleFrom(sessionID, endedAt)
-			}
-
-			utils.Infow("message processing started",
-				utils.String("request_id", messageCtx.RequestID),
-				utils.String("session_id", sessionID),
-				utils.Int64("user_id", msg.User_id),
-				utils.Int64("group_id", msg.Group_id),
-				utils.Int64("message_id", msg.MessageID),
-				utils.Bool("aggregated", messageCtx.Aggregated),
-				utils.Int("segment_count", messageCtx.SegmentCount),
-				utils.String("message", messageCtx.Message),
-				utils.Int("state", int(state.GetManager().GetState(sessionID))),
-			)
-
-			result, err := processMessageTurn(ctx, c, messageCtx, agentRuntime, eventStore)
-			if err != nil {
-				if errors.Is(err, context.Canceled) {
-					endUserTurn()
-					appendTurnGateEvent(ctx, eventStore, "user_turn_superseded", sessionID, msg.User_id, map[string]any{
-						"request_id": messageCtx.RequestID,
-						"revision":   messageCtx.UserRevision,
-					})
-					continue
-				}
-				utils.Errorw("agent turn processing failed",
-					utils.String("request_id", messageCtx.RequestID),
-					utils.String("session_id", sessionID),
-					utils.Int64("user_id", msg.User_id),
-					utils.Int64("group_id", msg.Group_id),
-					utils.Int64("message_id", msg.MessageID),
-					utils.Err(err),
-				)
-				metrics.IncCounter(
-					"bot_ws_messages_total",
-					"Total WebSocket messages by lifecycle result.",
-					map[string]string{"result": "agent_error"},
-				)
-				endUserTurn()
-				appendTurnGateEvent(ctx, eventStore, "user_turn_completed", sessionID, msg.User_id, map[string]any{
-					"request_id": messageCtx.RequestID,
-					"result":     "agent_error",
-				})
-				continue
-			}
-
-			if result.Replied {
-				recordedAt := time.Now()
-				recordAssistantConversationTurn(sessionID, result.Reply, false, recordedAt)
-				if cfg.EnableEmotionalMemory {
-					memory.GetManager().RecordInteraction(msg.User_id, messageCtx.Message, result.Reply, result.Emotion, result.Intention)
-				}
-				if naturalScheduler != nil && !result.ScheduleManaged {
-					naturalScheduler.RescheduleFrom(sessionID, recordedAt)
-				}
-			}
-			if result.ReplyMode != "" {
-				state.GetManager().UpdateLastReplyMode(sessionID, string(result.ReplyMode))
-			}
-
-			utils.Infow("message processing completed",
-				utils.String("request_id", messageCtx.RequestID),
-				utils.String("session_id", sessionID),
-				utils.Int64("user_id", msg.User_id),
-				utils.Int64("group_id", msg.Group_id),
-				utils.Int64("message_id", msg.MessageID),
-				utils.Bool("aggregated", messageCtx.Aggregated),
-				utils.Int("segment_count", messageCtx.SegmentCount),
-				utils.Bool("handled", result.Handled),
-				utils.Bool("replied", result.Replied),
-				utils.String("reply_mode", string(result.ReplyMode)),
-				utils.String("emotion", result.Emotion),
-				utils.String("intention", result.Intention),
-				utils.String("reply", result.Reply),
-				utils.Int("state", int(state.GetManager().GetState(sessionID))),
-			)
-			metrics.IncCounter(
-				"bot_ws_messages_total",
-				"Total WebSocket messages by lifecycle result.",
-				map[string]string{"result": "processed"},
-			)
-			endUserTurn()
-			appendTurnGateEvent(ctx, eventStore, "user_turn_completed", sessionID, msg.User_id, map[string]any{
-				"request_id": messageCtx.RequestID,
-				"result":     "processed",
-				"replied":    result.Replied,
-			})
+			admitAgentMessage(ctx, msg, &messageCtx, eventStore, naturalScheduler)
+			workers.Add(1)
+			go func(message model.Msg, admitted handler.MessageContext) {
+				defer workers.Done()
+				runAdmittedAgentMessage(ctx, c, message, admitted, agentRuntime, eventStore, naturalScheduler)
+			}(msg, messageCtx)
 		}
 	}
+}
+
+// admitAgentMessage applies durable conversation admission in receive order.
+// Generation runs concurrently across sessions; revision gates ensure that an
+// older turn can never publish after a newer message has superseded it.
+func admitAgentMessage(ctx context.Context, msg model.Msg, messageCtx *handler.MessageContext,
+	eventStore eventlog.Store, naturalScheduler *scheduler.NaturalScheduler,
+) {
+	sessionID := messageCtx.SessionID
+	state.GetManager().EnsureSession(sessionID, msg.User_id, msg.Group_id, msg.Type)
+	messageCtx.UserRevision = state.GetManager().BeginUserTurnRevision(sessionID, msg.UserRevision, messageCtx.StartedAt)
+	appendTurnGateEvent(ctx, eventStore, "user_turn_started", sessionID, msg.User_id, map[string]any{
+		"request_id": messageCtx.RequestID,
+		"message_id": msg.MessageID,
+	})
+	timing := state.GetManager().GetTimingSnapshot(sessionID)
+	messageCtx.PreviousUserMessageAt = timing.LastUserMessageAt
+	messageCtx.PreviousAssistantMessageAt = timing.LastAssistantMessageAt
+	messageCtx.PreviousInteractionAt = timing.LastInteractionAt
+	previousConversation := state.GetManager().GetConversation(sessionID)
+	recordIncomingConversationTurn(*messageCtx)
+	service.IngestUserMemory(msg.User_id, sessionID, messageCtx.Message, previousConversation)
+	if naturalScheduler != nil && !state.GetManager().GetProactiveSchedule(sessionID).Manual {
+		naturalScheduler.RescheduleFrom(sessionID, messageCtx.EndedAt)
+	}
+}
+
+func runAdmittedAgentMessage(ctx context.Context, c *websocket.Conn, msg model.Msg,
+	messageCtx handler.MessageContext, agentRuntime *agent.RuntimeHandle, eventStore eventlog.Store,
+	naturalScheduler *scheduler.NaturalScheduler,
+) {
+	cfg := config.GetConfig()
+	sessionID := messageCtx.SessionID
+	userTurnEnded := false
+	endUserTurn := func() {
+		if userTurnEnded {
+			return
+		}
+		state.GetManager().EndUserTurnRevision(sessionID, messageCtx.UserRevision, time.Now())
+		userTurnEnded = true
+	}
+	defer endUserTurn()
+
+	utils.Infow("message processing started",
+		utils.String("request_id", messageCtx.RequestID),
+		utils.String("session_id", sessionID),
+		utils.Int64("user_id", msg.User_id),
+		utils.Int64("group_id", msg.Group_id),
+		utils.Int64("message_id", msg.MessageID),
+		utils.Bool("aggregated", messageCtx.Aggregated),
+		utils.Int("segment_count", messageCtx.SegmentCount),
+		utils.String("message", messageCtx.Message),
+		utils.Int("state", int(state.GetManager().GetState(sessionID))),
+	)
+
+	result, err := processMessageTurn(ctx, c, messageCtx, agentRuntime, eventStore)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			appendTurnGateEvent(ctx, eventStore, "user_turn_superseded", sessionID, msg.User_id, map[string]any{
+				"request_id": messageCtx.RequestID,
+				"revision":   messageCtx.UserRevision,
+			})
+			return
+		}
+		utils.Errorw("agent turn processing failed",
+			utils.String("request_id", messageCtx.RequestID),
+			utils.String("session_id", sessionID),
+			utils.Int64("user_id", msg.User_id),
+			utils.Int64("group_id", msg.Group_id),
+			utils.Int64("message_id", msg.MessageID),
+			utils.Err(err),
+		)
+		metrics.IncCounter(
+			"bot_ws_messages_total",
+			"Total WebSocket messages by lifecycle result.",
+			map[string]string{"result": "agent_error"},
+		)
+		appendTurnGateEvent(ctx, eventStore, "user_turn_completed", sessionID, msg.User_id, map[string]any{
+			"request_id": messageCtx.RequestID,
+			"result":     "agent_error",
+		})
+		return
+	}
+
+	if result.Replied {
+		recordedAt := time.Now()
+		recordAssistantConversationTurn(sessionID, result.Reply, false, recordedAt)
+		if cfg.EnableEmotionalMemory {
+			memory.GetManager().RecordInteraction(msg.User_id, messageCtx.Message, result.Reply, result.Emotion, result.Intention)
+		}
+		if naturalScheduler != nil && !result.ScheduleManaged {
+			naturalScheduler.RescheduleFrom(sessionID, recordedAt)
+		}
+	}
+	if result.ReplyMode != "" {
+		state.GetManager().UpdateLastReplyMode(sessionID, string(result.ReplyMode))
+	}
+
+	utils.Infow("message processing completed",
+		utils.String("request_id", messageCtx.RequestID),
+		utils.String("session_id", sessionID),
+		utils.Int64("user_id", msg.User_id),
+		utils.Int64("group_id", msg.Group_id),
+		utils.Int64("message_id", msg.MessageID),
+		utils.Bool("aggregated", messageCtx.Aggregated),
+		utils.Int("segment_count", messageCtx.SegmentCount),
+		utils.Bool("handled", result.Handled),
+		utils.Bool("replied", result.Replied),
+		utils.String("reply_mode", string(result.ReplyMode)),
+		utils.String("emotion", result.Emotion),
+		utils.String("intention", result.Intention),
+		utils.String("reply", result.Reply),
+		utils.Int("state", int(state.GetManager().GetState(sessionID))),
+	)
+	metrics.IncCounter(
+		"bot_ws_messages_total",
+		"Total WebSocket messages by lifecycle result.",
+		map[string]string{"result": "processed"},
+	)
+	appendTurnGateEvent(ctx, eventStore, "user_turn_completed", sessionID, msg.User_id, map[string]any{
+		"request_id": messageCtx.RequestID,
+		"result":     "processed",
+		"replied":    result.Replied,
+	})
 }
 
 func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handler.MessageContext,
@@ -315,7 +338,12 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 
 	reply := strings.TrimSpace(agentResult.FinalReply.Content)
 	if agentResult.ShouldSend && reply != "" {
-		delivery := service.DeliverTurnReply(turnCtx, c, service.DeliveryRequest{TurnID: messageCtx.RequestID, SourceTurnID: messageCtx.RequestID, SessionID: messageCtx.SessionID, UserID: messageCtx.UserID, UserRevision: messageCtx.UserRevision, Reply: reply})
+		request := deliveryRequestFromFinalReply(service.DeliveryRequest{
+			TurnID: messageCtx.RequestID, SourceTurnID: messageCtx.RequestID,
+			SessionID: messageCtx.SessionID, UserID: messageCtx.UserID,
+			UserRevision: messageCtx.UserRevision,
+		}, agentResult.FinalReply)
+		delivery := service.DeliverTurnReply(turnCtx, c, request)
 		agentResult.Events = append(agentResult.Events, deliveryEvents(delivery, messageCtx.UserID)...)
 		if delivery.Status != service.DeliveryResultDelivered && delivery.Status != service.DeliveryResultPartial {
 			if eventStore != nil {
@@ -358,7 +386,7 @@ func deliveryEvents(result service.DeliveryResult, userID int64) []eventlog.Even
 			createdAt = result.FinishedAt
 		}
 		events = append(events, eventlog.Event{Type: "delivery_item_" + string(item.Status), RequestID: result.TurnID, TurnID: result.TurnID, DeliveryID: result.DeliveryID, IntentID: result.IntentID, SessionID: result.SessionID, UserID: userID, Actor: "runtime", CreatedAt: createdAt, Data: map[string]any{
-			"open_loop_id": result.OpenLoopID, "item_index": item.Index, "kind": item.Kind, "status": string(item.Status), "message_id": item.MessageID, "asset_id": item.AssetID, "error": item.Error,
+			"open_loop_id": result.OpenLoopID, "item_index": item.Index, "kind": item.Kind, "status": string(item.Status), "message_id": item.MessageID, "reply_to": item.ReplyTo, "mentions": item.Mentions, "asset_id": item.AssetID, "error": item.Error,
 		}})
 	}
 	typ := "reply_delivery_failed"

@@ -42,6 +42,7 @@ type TurnContext struct {
 	previousUserMessageAt      time.Time
 	previousAssistantMessageAt time.Time
 	previousInteractionAt      time.Time
+	replyGuidance              string
 	trigger                    Trigger
 	actor                      Actor
 	skillResolutionSet         bool
@@ -74,6 +75,7 @@ type TurnInput struct {
 	PreviousUserMessageAt      time.Time
 	PreviousAssistantMessageAt time.Time
 	PreviousInteractionAt      time.Time
+	ReplyGuidance              string
 	Trigger                    Trigger
 	Actor                      Actor
 }
@@ -114,6 +116,7 @@ func NewTurnContext(input TurnInput) *TurnContext {
 		previousUserMessageAt:      input.PreviousUserMessageAt,
 		previousAssistantMessageAt: input.PreviousAssistantMessageAt,
 		previousInteractionAt:      input.PreviousInteractionAt,
+		replyGuidance:              strings.TrimSpace(input.ReplyGuidance),
 		trigger:                    input.Trigger,
 		actor:                      input.Actor,
 	}
@@ -203,6 +206,10 @@ func (t *TurnContext) PreviousAssistantMessageAt() time.Time {
 
 func (t *TurnContext) PreviousInteractionAt() time.Time {
 	return t.previousInteractionAt
+}
+
+func (t *TurnContext) ReplyGuidance() string {
+	return t.replyGuidance
 }
 
 func (t *TurnContext) Trigger() string {

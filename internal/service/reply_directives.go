@@ -20,6 +20,8 @@ type OutboundMessage struct {
 	Content    string
 	AssetID    string
 	OneBotText string
+	ReplyTo    int64
+	Mentions   []int64
 }
 
 func ParseReplyChunks(reply string) []replyChunk {
@@ -69,6 +71,42 @@ func ParseOutboundMessages(reply string) []OutboundMessage {
 				Kind:    "image",
 				AssetID: assetID,
 			})
+		}
+	}
+	return items
+}
+
+// ParseStructuredOutboundMessages expands already-separated reply segments.
+// Segment text is authoritative and is never split on $ or newlines.
+func ParseStructuredOutboundMessages(segments []DeliverySegment, replyTo int64) []OutboundMessage {
+	items := make([]OutboundMessage, 0, len(segments))
+	for _, segment := range segments {
+		for _, chunk := range ParseReplyChunks(segment.Text) {
+			if strings.TrimSpace(chunk.Text) != "" {
+				item := OutboundMessage{
+					Index:      len(items),
+					Kind:       "text",
+					Content:    chunk.Text,
+					OneBotText: chunk.Text,
+					Mentions:   append([]int64(nil), segment.Mentions...),
+				}
+				if len(items) == 0 && replyTo > 0 {
+					item.ReplyTo = replyTo
+				}
+				items = append(items, item)
+				continue
+			}
+			if assetID := strings.TrimSpace(chunk.ImageAssetID); assetID != "" {
+				item := OutboundMessage{
+					Index:   len(items),
+					Kind:    "image",
+					AssetID: assetID,
+				}
+				if len(items) == 0 && replyTo > 0 {
+					item.ReplyTo = replyTo
+				}
+				items = append(items, item)
+			}
 		}
 	}
 	return items

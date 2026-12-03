@@ -98,6 +98,76 @@ func TestGroupMessagesSurviveRestartWithoutReplyAndDeduplicate(t *testing.T) {
 	}
 }
 
+func TestGroupDecisionAndLearningCursorUpdatesStayIndependent(t *testing.T) {
+	ctx := context.Background()
+	p, err := OpenPersistence(PersistenceOptions{Backend: "sqlite", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	learnedAt := time.Now().Add(-2 * time.Minute)
+	decidedAt := time.Now().Add(-time.Minute)
+	if err = p.SaveGroupProgress(ctx, 123, GroupProgress{
+		LearnedThrough: 10,
+		DecidedThrough: 20,
+		LastLearned:    learnedAt,
+		LastDecided:    decidedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = p.SaveGroupDecisionProgress(ctx, 123, GroupProgress{
+		LearnedThrough: 1,
+		DecidedThrough: 30,
+		LastLearned:    learnedAt.Add(-time.Hour),
+		LastDecided:    time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	progress, err := p.GroupProgress(ctx, 123)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.LearnedThrough != 10 || progress.DecidedThrough != 30 || !progress.LastLearned.Equal(learnedAt) {
+		t.Fatalf("decision update overwrote learning state: %+v", progress)
+	}
+
+	if err = p.SaveGroupLearningProgress(ctx, 123, GroupProgress{
+		LearnedThrough: 40,
+		DecidedThrough: 30,
+		LastLearned:    time.Now(),
+		LastDecided:    time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	progress, err = p.GroupProgress(ctx, 123)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.LearnedThrough != 40 || progress.DecidedThrough != 30 {
+		t.Fatalf("learning update overwrote decision state: %+v", progress)
+	}
+
+	if err = p.SaveGroupDecisionProgress(ctx, 123, GroupProgress{DecidedThrough: 50}); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.SaveGroupLearningProgress(ctx, 123, GroupProgress{
+		LearnedThrough: 45,
+		DecidedThrough: 30,
+		LastDecided:    decidedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	progress, err = p.GroupProgress(ctx, 123)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.DecidedThrough != 50 {
+		t.Fatalf("stale learning completion rewound decision cursor: %+v", progress)
+	}
+}
+
 func TestStartupImportsLegacyJSONAndEventsExactlyOnce(t *testing.T) {
 	ctx := context.Background()
 	p := queryTestPersistence(t)

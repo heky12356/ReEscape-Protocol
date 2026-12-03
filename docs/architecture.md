@@ -38,6 +38,8 @@ ReAct Runtime 是消息处理的唯一主链路。关闭 `ENABLE_REACT_AGENT` �
 
 同一会话的新消息登记与最终 WebSocket 写出通过会话锁排序。发送队列中的消息仍可取消，出队写出前会检查 context 和版本；成功写出给 OneBot 即视为客户已收到。新消息不会抹掉已写出的片段，只会取消剩余片段。OneBot 回执用于记录消息 ID 和明确的失败；回执缺失不撤销成功写出，也不自动重发该片段。
 
+处理器同步完成入站登记、revision 分配、完整用户历史追加和固定的接收顺序，再启动模型 generation。不同私聊或群聊 session 可以同时生成；新消息取消同 session 的旧 generation。即使供应商忽略取消并在之后返回旧结果，revision、会话锁和 `WriteUserReply` 提交门禁也会阻止旧回复进入历史或发送。AI 上游请求另受 `AI_MAX_CONCURRENCY` 在途信号量和 RPM 桶共同限制。
+
 处理器按版本结束用户轮次，旧轮结束不会清除后续消息的 pending 标记。被新消息取代的生成记录为 `user_turn_superseded`，不作为模型故障处理。
 
 ## 事件与扩展 Hook
@@ -62,4 +64,4 @@ WebUI 事件页先建立近期基线，再接流；客户端按精确字符串 c
 
 Tool Call 与 Tool Result 在发送给模型前、收到模型响应后和执行结果落地前进行关联校验，拒绝孤儿结果、重复或乱序 call ID。模型调用失败会生成脱敏 `FailureSnapshot` 和 `llm_request_failed` 事件；快照只保留结构与摘要哈希，`ReplayRequest` 生成占位请求，不会自动调用 Provider 或触发消息投递。
 
-群接入使用 GroupChatManager：先同步保存原始观察，再独立推进参与判断和表达学习游标。群 session 以群号隔离，成员公开事实按作者保存；完整请求审计与运行日志也写入 SQLite。请求构造和数据范围见[群聊与人格学习](./group-chat.md)。
+群接入使用 GroupChatManager：先同步保存原始观察，再以独立并发槽推进参与判断和表达学习，两个游标使用定向 SQLite 更新，避免旧快照互相回写。群 session 以群号隔离，成员公开事实按作者保存；完整请求审计与运行日志也写入 SQLite。请求构造和数据范围见[群聊与人格学习](./group-chat.md)。

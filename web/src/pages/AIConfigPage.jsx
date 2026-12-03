@@ -372,6 +372,13 @@ export function AIConfigPage({ panel }) {
             value={cfg.aiRateLimit}
             onChange={(v) => updateField(panel, "aiRateLimit", v)}
           />
+          <InputField
+            label="Max Concurrent"
+            type="number"
+            value={cfg.aiMaxConcurrency}
+            hint="同时在途的上游模型请求上限；不同会话可以排队但不会无限并发。"
+            onChange={(v) => updateField(panel, "aiMaxConcurrency", v)}
+          />
         </div>
       </Panel>
 

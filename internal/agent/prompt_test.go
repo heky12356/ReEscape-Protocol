@@ -12,7 +12,7 @@ func TestBuildSystemPromptSeparatesToolRulesAndFinalOutput(t *testing.T) {
 		"【Agent Policy】",
 		"【Tool Rules】",
 		"工具调用保持客观、结构化、可审计。",
-		"不要用角色口吻编写工具 reason 或工具参数。",
+		"业务工具的 reason 和参数保持客观；submit_chat_reply 中的正文保持角色口吻。",
 		"web_search",
 		"web_fetch",
 		"外部最新信息",

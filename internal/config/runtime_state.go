@@ -85,7 +85,7 @@ func validateConfig(cfg *Config) error {
 			AIBaseURL: cfg.AiBaseUrl, AIModel: cfg.AiModel, AIKey: cfg.AiKEY,
 			AITemperature: cfg.AiTemperature, AIMaxTokens: cfg.AiMaxTokens,
 			AITimeout: cfg.AiTimeout, AIRetryCount: cfg.AiRetryCount,
-			AIRateLimit: cfg.AiRateLimit, AITopP: cfg.AiTopP,
+			AIRateLimit: cfg.AiRateLimit, AIMaxConcurrency: cfg.AiMaxConcurrency, AITopP: cfg.AiTopP,
 		},
 	}}); err != nil {
 		return err
@@ -94,7 +94,7 @@ func validateConfig(cfg *Config) error {
 		AIBaseURL: cfg.AiBaseUrl, AIModel: cfg.AiModel, AIKey: cfg.AiKEY,
 		AITemperature: cfg.AiTemperature, AIMaxTokens: cfg.AiMaxTokens,
 		AITimeout: cfg.AiTimeout, AIRetryCount: cfg.AiRetryCount,
-		AIRateLimit: cfg.AiRateLimit, AITopP: cfg.AiTopP,
+		AIRateLimit: cfg.AiRateLimit, AIMaxConcurrency: cfg.AiMaxConcurrency, AITopP: cfg.AiTopP,
 	})
 }
 
@@ -109,7 +109,7 @@ func changedScopes(before, after *Config) []ConfigScope {
 	if before.OneBotWSURL != after.OneBotWSURL || !reflect.DeepEqual([]any{before.Hostadd, before.WsPort, before.HttpPort, before.TargetId, before.Token, before.AdminListenHost, before.AdminAPIKey, before.AdminCookieSecure, before.AdminCORSOrigins, before.OneBotDialTimeoutMs, before.OneBotReconnectInitialMs, before.OneBotReconnectMaxMs, before.OneBotHeartbeatIntervalMs, before.OneBotReadTimeoutMs, before.ShutdownTimeoutMs}, []any{after.Hostadd, after.WsPort, after.HttpPort, after.TargetId, after.Token, after.AdminListenHost, after.AdminAPIKey, after.AdminCookieSecure, after.AdminCORSOrigins, after.OneBotDialTimeoutMs, after.OneBotReconnectInitialMs, after.OneBotReconnectMaxMs, after.OneBotHeartbeatIntervalMs, after.OneBotReadTimeoutMs, after.ShutdownTimeoutMs}) {
 		result = append(result, ScopeBot)
 	}
-	if !reflect.DeepEqual([]any{before.AiKEY, before.AiBaseUrl, before.AiModel, before.AiReplyModel, before.AiMemoryModel, before.AiPlannerModel, before.AiProfile, before.AiConfigFile, before.AiTemperature, before.AiMaxTokens, before.AiTimeout, before.AiRetryCount, before.AiRateLimit, before.AiTopP, before.EnableWebTools, before.WebSearchProvider, before.WebSearchEndpoint, before.WebSearchAPIKey}, []any{after.AiKEY, after.AiBaseUrl, after.AiModel, after.AiReplyModel, after.AiMemoryModel, after.AiPlannerModel, after.AiProfile, after.AiConfigFile, after.AiTemperature, after.AiMaxTokens, after.AiTimeout, after.AiRetryCount, after.AiRateLimit, after.AiTopP, after.EnableWebTools, after.WebSearchProvider, after.WebSearchEndpoint, after.WebSearchAPIKey}) {
+	if !reflect.DeepEqual([]any{before.AiKEY, before.AiBaseUrl, before.AiModel, before.AiReplyModel, before.AiMemoryModel, before.AiPlannerModel, before.AiProfile, before.AiConfigFile, before.AiTemperature, before.AiMaxTokens, before.AiTimeout, before.AiRetryCount, before.AiRateLimit, before.AiMaxConcurrency, before.AiTopP, before.EnableWebTools, before.WebSearchProvider, before.WebSearchEndpoint, before.WebSearchAPIKey}, []any{after.AiKEY, after.AiBaseUrl, after.AiModel, after.AiReplyModel, after.AiMemoryModel, after.AiPlannerModel, after.AiProfile, after.AiConfigFile, after.AiTemperature, after.AiMaxTokens, after.AiTimeout, after.AiRetryCount, after.AiRateLimit, after.AiMaxConcurrency, after.AiTopP, after.EnableWebTools, after.WebSearchProvider, after.WebSearchEndpoint, after.WebSearchAPIKey}) {
 		result = append(result, ScopeModel)
 	}
 	if !reflect.DeepEqual([]any{before.EnableSkills, before.SkillDirs, before.SkillAutoHintLimit, before.SkillCandidateMinScore, before.SkillAutoLoadMinScore, before.SkillAutoLoadMinConfidence, before.SkillMaxAutoLoaded, before.SkillForceReadOnCandidate, before.SkillResourceMaxBytes, before.SkillAllowScripts, before.SkillLoadSystem}, []any{after.EnableSkills, after.SkillDirs, after.SkillAutoHintLimit, after.SkillCandidateMinScore, after.SkillAutoLoadMinScore, after.SkillAutoLoadMinConfidence, after.SkillMaxAutoLoaded, after.SkillForceReadOnCandidate, after.SkillResourceMaxBytes, after.SkillAllowScripts, after.SkillLoadSystem}) {

@@ -93,6 +93,19 @@ func (p *Persistence) SaveGroupProgress(ctx context.Context, id int64, v GroupPr
 	_, err := p.database.ExecContext(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,?,?,?,?,?) ON CONFLICT(group_id) DO UPDATE SET learned_through=excluded.learned_through,decided_through=excluded.decided_through,last_learned=excluded.last_learned,last_decided=excluded.last_decided,last_replied=excluded.last_replied`, id, v.LearnedThrough, v.DecidedThrough, formatOptionalTime(v.LastLearned), formatOptionalTime(v.LastDecided), formatOptionalTime(v.LastReplied))
 	return err
 }
+
+// SaveGroupDecisionProgress updates only the participation cursor. Learning
+// runs in an independent worker and must not be overwritten by a stale snapshot.
+func (p *Persistence) SaveGroupDecisionProgress(ctx context.Context, id int64, v GroupProgress) error {
+	_, err := p.database.ExecContext(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,0,?, '',?,?) ON CONFLICT(group_id) DO UPDATE SET decided_through=excluded.decided_through,last_decided=excluded.last_decided,last_replied=excluded.last_replied`, id, v.DecidedThrough, formatOptionalTime(v.LastDecided), formatOptionalTime(v.LastReplied))
+	return err
+}
+
+// SaveGroupLearningProgress updates only the expression-learning cursor.
+func (p *Persistence) SaveGroupLearningProgress(ctx context.Context, id int64, v GroupProgress) error {
+	_, err := p.database.ExecContext(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,?,0,?,'','') ON CONFLICT(group_id) DO UPDATE SET learned_through=excluded.learned_through,last_learned=excluded.last_learned`, id, v.LearnedThrough, formatOptionalTime(v.LastLearned))
+	return err
+}
 func formatOptionalTime(t time.Time) string {
 	if t.IsZero() {
 		return ""

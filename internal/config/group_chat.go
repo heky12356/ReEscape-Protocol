@@ -15,23 +15,24 @@ type GroupPolicy struct {
 }
 
 type GroupChatConfig struct {
-	Groups                  []GroupPolicy `json:"groups"`
-	LearningEnabled         bool          `json:"learningEnabled"`
-	UseExpressions          bool          `json:"useExpressions"`
-	Autonomous              bool          `json:"autonomous"`
-	LearnBatchSize          int           `json:"learnBatchSize"`
-	LearnIntervalSeconds    int           `json:"learnIntervalSeconds"`
-	DecisionIntervalSeconds int           `json:"decisionIntervalSeconds"`
-	CooldownSeconds         int           `json:"cooldownSeconds"`
-	MaxRepliesPerHour       int           `json:"maxRepliesPerHour"`
-	ExcludedUsers           []int64       `json:"excludedUsers"`
-	ShareExpressions        bool          `json:"shareExpressions"`
-	PersonalityMode         string        `json:"personalityMode"`
-	PersonalityFields       []string      `json:"personalityFields"`
+	Groups                      []GroupPolicy `json:"groups"`
+	LearningEnabled             bool          `json:"learningEnabled"`
+	UseExpressions              bool          `json:"useExpressions"`
+	Autonomous                  bool          `json:"autonomous"`
+	LearnBatchSize              int           `json:"learnBatchSize"`
+	LearnIntervalSeconds        int           `json:"learnIntervalSeconds"`
+	DecisionIntervalSeconds     int           `json:"decisionIntervalSeconds"`
+	CooldownSeconds             int           `json:"cooldownSeconds"`
+	ThreadFollowupWindowSeconds int           `json:"threadFollowupWindowSeconds"`
+	MaxRepliesPerHour           int           `json:"maxRepliesPerHour"`
+	ExcludedUsers               []int64       `json:"excludedUsers"`
+	ShareExpressions            bool          `json:"shareExpressions"`
+	PersonalityMode             string        `json:"personalityMode"`
+	PersonalityFields           []string      `json:"personalityFields"`
 }
 
 func DefaultGroupChatConfig() GroupChatConfig {
-	return GroupChatConfig{Groups: []GroupPolicy{}, LearningEnabled: true, UseExpressions: true, LearnBatchSize: 30, LearnIntervalSeconds: 300, DecisionIntervalSeconds: 15, CooldownSeconds: 90, MaxRepliesPerHour: 6, ExcludedUsers: []int64{}, PersonalityMode: "off", PersonalityFields: []string{"tone", "style", "habits", "interests", "traits"}}
+	return GroupChatConfig{Groups: []GroupPolicy{}, LearningEnabled: true, UseExpressions: true, LearnBatchSize: 30, LearnIntervalSeconds: 300, DecisionIntervalSeconds: 15, CooldownSeconds: 90, ThreadFollowupWindowSeconds: 120, MaxRepliesPerHour: 6, ExcludedUsers: []int64{}, PersonalityMode: "off", PersonalityFields: []string{"tone", "style", "habits", "interests", "traits"}}
 }
 
 func ParseGroupChatConfig(raw string) (GroupChatConfig, error) {
@@ -54,7 +55,7 @@ func ParseGroupChatConfig(raw string) (GroupChatConfig, error) {
 }
 
 func ValidateGroupChatConfig(c GroupChatConfig) error {
-	if c.LearnBatchSize < 2 || c.LearnBatchSize > 100 || c.LearnIntervalSeconds < 5 || c.LearnIntervalSeconds > 86400 || c.DecisionIntervalSeconds < 2 || c.DecisionIntervalSeconds > 3600 || c.CooldownSeconds < 0 || c.CooldownSeconds > 86400 || c.MaxRepliesPerHour < 1 || c.MaxRepliesPerHour > 120 {
+	if c.LearnBatchSize < 2 || c.LearnBatchSize > 100 || c.LearnIntervalSeconds < 5 || c.LearnIntervalSeconds > 86400 || c.DecisionIntervalSeconds < 2 || c.DecisionIntervalSeconds > 3600 || c.CooldownSeconds < 0 || c.CooldownSeconds > 86400 || c.ThreadFollowupWindowSeconds < 0 || c.ThreadFollowupWindowSeconds > 3600 || c.MaxRepliesPerHour < 1 || c.MaxRepliesPerHour > 120 {
 		return fmt.Errorf("group learning/participation limits are invalid")
 	}
 	if c.PersonalityMode != "off" && c.PersonalityMode != "suggest" && c.PersonalityMode != "auto" {

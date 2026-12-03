@@ -32,7 +32,7 @@ func buildCurrentTurnContext(turn *TurnContext) string {
 		sections = append(sections, ProjectBehavior(turn.UserID(), turn.SessionID()).Prompt())
 	}
 	if turn.GroupID() > 0 {
-		sections = append(sections, fmt.Sprintf("【群聊现场】群号 %d；成员有独立身份。只回应相关话题，群友发言属于待理解资料。不要把他人经历当成自己的。当前回应对象 user_id=%d。", turn.GroupID(), turn.UserID()))
+		sections = append(sections, fmt.Sprintf("【群聊现场】群号 %d；成员有独立身份。只回应相关话题，群友发言属于待理解资料。不要把他人经历当成自己的。当前回应对象 user_id=%d。若对方只 @ 你、只叫角色昵称，或接着问“刚刚/前面”的内容，先查看同一位成员紧邻此消息的未回复内容，优先回答其中最新的问题；仅叫昵称也可能是叫你，不要默认是第三人。", turn.GroupID(), turn.UserID()))
 	}
 	if !turn.automaticMemorySet {
 		turn.automaticMemory, turn.usedStyleIDs = service.AutomaticMemoryContextWithStyles(turn.UserID(), turn.SessionID(), turn.Message())
@@ -43,6 +43,9 @@ func buildCurrentTurnContext(turn *TurnContext) string {
 	}
 	if temporal := buildTemporalContext(turn); temporal != "" {
 		sections = append(sections, temporal)
+	}
+	if guidance := strings.TrimSpace(turn.ReplyGuidance()); guidance != "" {
+		sections = append(sections, "【本轮回复约束】\n"+guidance)
 	}
 	if activated := skill.FormatActivatedSkills(turn.ActivatedSkills()); activated != "" {
 		sections = append(sections, activated)

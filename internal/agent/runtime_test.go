@@ -89,6 +89,25 @@ func TestRuntimeBuildMessagesKeepsCurrentUserMessageWhenTimeContextDisabled(t *t
 	}
 }
 
+func TestRuntimeGroupTurnContextConnectsBareMentionToAdjacentQuestion(t *testing.T) {
+	restoreTemporalConfig(t, true, "Asia/Shanghai", "2006-01-02 15:04")
+	restoreSkillConfig(t, false, 2)
+
+	turn := NewTurnContext(TurnInput{
+		SessionID: "group:933674904",
+		UserID:    17,
+		GroupID:   933674904,
+		ChatType:  0,
+		Message:   "@小白",
+	})
+	context := buildCurrentTurnContext(turn)
+	for _, want := range []string{"紧邻此消息的未回复内容", "优先回答其中最新的问题", "不要默认是第三人"} {
+		if !strings.Contains(context, want) {
+			t.Fatalf("group context does not contain %q: %s", want, context)
+		}
+	}
+}
+
 func TestRuntimeBuildMessagesPlacesCurrentTurnContextAtEnd(t *testing.T) {
 	restoreTemporalConfig(t, true, "Asia/Shanghai", "2006-01-02 15:04")
 	restoreSkillConfig(t, false, 2)
@@ -277,6 +296,6 @@ func TestRuntimeToolChoiceForStepCanForceSingleCandidateRead(t *testing.T) {
 		t.Fatalf("expected forced read_skill choice, got %#v", runtime.toolChoiceForStep(turn, 0))
 	}
 	if runtime.toolChoiceForStep(turn, 1) != "auto" {
-		t.Fatalf("expected later steps to use auto tool choice")
+		t.Fatalf("expected later steps to allow the model to choose tools")
 	}
 }

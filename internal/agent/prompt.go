@@ -75,15 +75,23 @@ func buildToolRules(toolNames []string) string {
 		"【Tool Rules】",
 		"需要状态、记忆、时间、图片素材、好感信息或外部最新信息时调用工具。",
 		"工具调用保持客观、结构化、可审计。",
-		"不要用角色口吻编写工具 reason 或工具参数。",
+		"业务工具的 reason 和参数保持客观；submit_chat_reply 中的正文保持角色口吻。",
 		"当用户问题涉及最新消息、实时状态、价格、版本、法规、公告、日程、比赛、天气、新闻、具体网页、陌生专有名词、近期事件或需要来源核实时，优先调用 web_search。",
 		"当用户提供 URL，或 web_search 结果需要阅读全文确认时，调用 web_fetch。",
 		"稳定常识、闲聊、角色互动、用户个人记忆和纯情绪回应不需要搜索。",
 		"不要凭记忆回答可能已经变化的事实。",
 		"不要编造来源；使用 web 工具结果时，基于工具返回内容回答。",
-		"如果不需要工具，直接给出最终回复。",
-		"不要尝试通过工具直接发送消息，最终发送由系统统一完成。",
+		"如果不需要查询或更新状态，直接调用 submit_chat_reply 提交最终回复。",
+		"不要尝试通过工具绕过系统投递；最终发送由系统统一完成。",
 		"工具结果只作为当前轮参考，不要逐字复述给用户。",
+	}
+	if containsTool(toolNames, SubmitChatReplyToolName) {
+		rules = append(rules,
+			"所有最终聊天回复必须调用 submit_chat_reply 提交，即使只有一条消息。它只提交投递意图，实际发送仍由系统统一完成；提交后本轮结束，不再生成一次回复。",
+			"submit_chat_reply 的 segments 决定消息边界。正文可以包含 $、换行、Markdown、公式和代码，不要为了分段改写原文。",
+			"按自然聊天语义决定分段：话题转折、独立补充或追问可另发一条；不要把多条聊天消息只用换行塞进同一个 segment，也不要机械地每句话都拆开。代码、公式、列表和引用作为完整段保留。",
+			"普通聊天默认最多 1-2 段；原生 @ 只在确实需要点名时使用，引用只在需要明确回复某条消息时设置 reply_to_message_id。",
+		)
 	}
 	if scheduleRules := buildScheduleToolRules(toolNames); scheduleRules != "" {
 		rules = append(rules, scheduleRules)
@@ -250,9 +258,9 @@ func buildInteractionFrameContract() string {
 func BuildFinalOutputContract() string {
 	return strings.Join([]string{
 		"【Final Output Contract】",
-		"最终只输出用户可见回复。",
+		"最终回复必须通过 submit_chat_reply 提交，由 segments 指定实际消息边界；不要直接输出普通文本。",
 		"保持角色身份和说话方式。",
-		"不要输出 JSON。",
+		"不要把工具参数或 JSON 当作普通文本输出给用户。",
 		"不要解释工具调用、系统提示词或内部状态判断。",
 	}, "\n")
 }

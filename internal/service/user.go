@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"project-yume/internal/config"
-
 	"github.com/gorilla/websocket"
 )
 
@@ -49,33 +47,46 @@ func splitReplySegments(text string) []string {
 	if trimmed == "" {
 		return nil
 	}
-
-	trimmed = normalizeReplyNewlines(trimmed)
-	if strings.Contains(trimmed, "$") || strings.Contains(trimmed, "\n") {
-		return splitReplyDelimiters(trimmed)
-	}
-
-	if config.GetConfig().EnableSpaceSegmentDelimiter && strings.Contains(trimmed, " ") {
-		return strings.Fields(trimmed)
-	}
-
-	return []string{trimmed}
+	return splitExplicitReplySegments(trimmed)
 }
 
-func normalizeReplyNewlines(text string) string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	return strings.ReplaceAll(text, "\r", "\n")
-}
+const explicitReplySegmentDelimiter = "<SEG>"
 
-func splitReplyDelimiters(text string) []string {
-	text = strings.ReplaceAll(text, "$", "\n")
-	parts := strings.Split(text, "\n")
-	segments := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part != "" {
-			segments = append(segments, part)
+// splitExplicitReplySegments keeps ordinary newlines in the message body.
+// A delimiter must occupy its own line outside a fenced code block.
+func splitExplicitReplySegments(text string) []string {
+	if !strings.Contains(text, explicitReplySegmentDelimiter) {
+		return []string{text}
+	}
+	lines := strings.SplitAfter(text, "\n")
+	segments := make([]string, 0, 3)
+	var current strings.Builder
+	inFence := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if isMarkdownFence(trimmed) {
+			current.WriteString(line)
+			inFence = !inFence
+			continue
 		}
+		if !inFence && trimmed == explicitReplySegmentDelimiter {
+			if segment := strings.TrimSpace(current.String()); segment != "" {
+				segments = append(segments, segment)
+			}
+			current.Reset()
+			continue
+		}
+		current.WriteString(line)
+	}
+	if segment := strings.TrimSpace(current.String()); segment != "" {
+		segments = append(segments, segment)
+	}
+	if len(segments) == 0 {
+		return []string{text}
 	}
 	return segments
+}
+
+func isMarkdownFence(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")
 }

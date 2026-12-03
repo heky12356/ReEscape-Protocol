@@ -34,7 +34,7 @@ export function OverviewPage({ panel }) {
         <MetricCard
           label="Retry window"
           value={`${panel.config.aiTimeout || 0}s`}
-          hint={`${panel.config.aiRetryCount || 0} retries / ${panel.config.aiRateLimit || 0} rpm · tools ${panel.digest.toolCount || 0}`}
+          hint={`${panel.config.aiRetryCount || 0} retries / ${panel.config.aiRateLimit || 0} rpm / ${panel.config.aiMaxConcurrency || 0} concurrent · tools ${panel.digest.toolCount || 0}`}
         />
       </div>
 

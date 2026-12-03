@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestRetryableAIErrorClassification(t *testing.T) {
@@ -35,4 +36,33 @@ func TestTokenBucketWaitHonorsContext(t *testing.T) {
 	if err := limiter.Wait(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("wait error = %v, want context canceled", err)
 	}
+}
+
+func TestAIConcurrencyLimiterHonorsCapacityAndContext(t *testing.T) {
+	limiter := newAIConcurrencyLimiter(1)
+	if limiter == nil || cap(limiter) != 1 {
+		t.Fatalf("unexpected limiter: %#v", limiter)
+	}
+	ResetAIConcurrencyLimiter()
+	aiConcurrencyLimiterMu.Lock()
+	aiConcurrencyLimiter = limiter
+	aiConcurrencyLimiterOnce.Do(func() {})
+	aiConcurrencyLimiterMu.Unlock()
+	t.Cleanup(ResetAIConcurrencyLimiter)
+
+	release, err := acquireAIConcurrency(context.Background(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err = acquireAIConcurrency(ctx, time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wait error = %v, want context canceled", err)
+	}
+	release()
+	nextRelease, err := acquireAIConcurrency(context.Background(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextRelease()
 }

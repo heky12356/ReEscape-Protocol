@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"project-yume/internal/agent"
 	"project-yume/internal/config"
 	"project-yume/internal/connect"
+	"project-yume/internal/handler"
 	"project-yume/internal/inbound"
 	"project-yume/internal/llm"
 	"project-yume/internal/model"
@@ -42,7 +44,11 @@ func (p *controlledTurnProvider) Complete(ctx context.Context, request openai.Ch
 	// finish an obsolete request after cancellation and a newer generation.
 	select {
 	case reply := <-call.reply:
-		return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{Role: "assistant", Content: reply}}}}, nil
+		arguments, _ := json.Marshal(map[string]any{"segments": []map[string]string{{"text": reply}}})
+		return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{
+			Role: "assistant", ToolCalls: []openai.ToolCall{{ID: "final-reply", Type: openai.ToolTypeFunction,
+				Function: openai.FunctionCall{Name: agent.SubmitChatReplyToolName, Arguments: string(arguments)}}},
+		}}}}, nil
 	case <-p.stop:
 		return openai.ChatCompletionResponse{}, context.Canceled
 	}
@@ -195,5 +201,82 @@ func TestProcessorSupersedesLateGenerationsAndRetainsEveryUserMessage(t *testing
 	case extra := <-sent:
 		t.Fatalf("extra reply was sent: %+v", extra)
 	default:
+	}
+}
+
+func TestAdmittedPrivateSessionsGenerateConcurrently(t *testing.T) {
+	cfg := config.GetConfig()
+	previous := *cfg
+	cfg.EnableStyleObservation = false
+	cfg.EnableReactAgent = true
+	cfg.EnableSkills = false
+	cfg.EnableEmotionalMemory = false
+	cfg.EnableVisionInput = false
+	t.Cleanup(func() { *cfg = previous })
+	sm := state.GetManager()
+	sm.ClearAllSessions()
+	t.Cleanup(sm.ClearAllSessions)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	provider := &controlledTurnProvider{calls: make(chan *pendingTurnCompletion, 4), stop: ctx.Done()}
+	orchestrator, err := llm.NewOrchestrator([]llm.Provider{provider}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := agent.NewRuntimeWithOrchestrator(tools.NewRegistry(), nil, agent.Budget{MaxSteps: 1, TotalTimeout: 10 * time.Second}, orchestrator)
+	handle := agent.NewRuntimeHandle(runtime)
+	now := time.Now()
+
+	var workers sync.WaitGroup
+	for index, item := range []struct {
+		userID  int64
+		message string
+	}{
+		{userID: 7001, message: "private-session-A"},
+		{userID: 7002, message: "private-session-B"},
+	} {
+		msg := model.Msg{User_id: item.userID, Type: 1, MessageID: int64(index + 1), Message: item.message, Time: now.Unix()}
+		messageCtx := handler.MessageContext{
+			RequestID: buildMessageRequestID(msg.MessageID),
+			SessionID: state.BuildSessionID(msg.User_id, 0, msg.Type),
+			UserID:    msg.User_id, ChatType: msg.Type, MessageID: msg.MessageID,
+			MessageIDs: []int64{msg.MessageID}, RawSegments: []string{msg.Message},
+			RawSegmentTimes: []int64{msg.Time}, SegmentCount: 1, Message: msg.Message,
+			RawMessage: msg.Message, ReceivedAt: now, StartedAt: now, EndedAt: now,
+		}
+		admitAgentMessage(ctx, msg, &messageCtx, nil, nil)
+		workers.Add(1)
+		go func(message model.Msg, admitted handler.MessageContext) {
+			defer workers.Done()
+			runAdmittedAgentMessage(ctx, nil, message, admitted, handle, nil, nil)
+		}(msg, messageCtx)
+	}
+
+	first := nextTurnCompletion(t, provider)
+	second := nextTurnCompletion(t, provider)
+	var combined strings.Builder
+	for _, call := range []*pendingTurnCompletion{first, second} {
+		for _, message := range call.request.Messages {
+			combined.WriteString(message.Content)
+			combined.WriteByte('\n')
+		}
+	}
+	for _, text := range []string{"private-session-A", "private-session-B"} {
+		if !strings.Contains(combined.String(), text) {
+			t.Fatalf("concurrent generation lost %q", text)
+		}
+	}
+
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		workers.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("session workers did not stop after cancellation")
 	}
 }

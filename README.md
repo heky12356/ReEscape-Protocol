@@ -47,7 +47,7 @@ AI 参数的优先级：
 
 1. `AI_CONFIG_FILE` 决定读取哪个 profile 文件，默认是 `./config/ai_profiles.json`。
 2. `AI_PROFILE` 决定使用 profile 文件里的哪个 profile。
-3. active profile 中的 `aiBaseUrl`、`aiModel`、`aiKey`、`aiTemperature` 等字段会写入运行时配置。
+3. active profile 中的 `aiBaseUrl`、`aiModel`、`aiKey`、`aiTemperature`、`aiRateLimit`、`aiMaxConcurrency` 等字段会写入运行时配置。
 4. `.env` 中的 `AI_KEY`、`AI_BASEURL`、`AI_MODEL`、`AI_TEMPERATURE` 等仍然有效，但主要作为首次生成 profile 或 profile 缺失时的兜底值。
 
 因此，日常修改模型配置时优先改 `config/ai_profiles.json` 或通过管理后台修改；`.env` 主要保留连接、选择器和功能开关。
@@ -69,9 +69,14 @@ AI 参数的优先级：
 - 调试：`ENABLE_AI_RAW_LOG` 会把 AI 原始请求/响应写入 `LOG_DIR/ai_raw_YYYY-MM-DD.log`
 
 - `ENABLE_SPACE_SEGMENT_DELIMITER`
-  - 默认 `false`。
-  - 关闭时按 `$` 或换行切分回复，支持单个换行、空行及 Windows 换行，空白段会跳过。
-  - 开启时仍优先 `$` 和换行；没有这两类分隔符时，发送链路会按空格拆段。
+  - 兼容旧配置保留该变量，不再控制分段；工具提交的正文不按 `$`、换行或空格再次拆分。
+  - 所有最终回复统一通过 `submit_chat_reply` 的 `segments` 数组指定消息边界，由模型按聊天语义决定 1～3 段，并可携带引用和原生 @。
+  - `$`、单换行、空行、空格、公式、Markdown 和代码缩进均保留为正文。
+  - 正常生成直接返回工具调用，提交后结束本轮，不会为了分段固定增加一次模型请求。模型若直接返回纯文本、空 choices 或没有可见正文，runtime 最多额外请求一次，只允许通过 `submit_chat_reply` 整理草稿或补全回复；已完成的业务工具不会重复执行。
+  - 普通轮次使用 `tool_choice=auto` 兼容供应商，由 runtime 校验最终提交；纠正轮次才强制指定 `submit_chat_reply`。兼容网关在合法参数 JSON 后附加的 DeepSeek DSML 协议尾巴，协议内容不会作为正文或额外工具调用处理。
+  - 纠正失败或仍返回纯文本时，按原草稿的换行和句末标点规则切分，最多三段，多余内容合并进最后一段；代码、公式、链接、列表等带格式内容整体保留。超时或被新用户消息取消时不会发送旧草稿。
+  - 首次为空时没有可用草稿：恢复若给出纯文本，就规则切分；若仍为空则明确报错，并记录 choices 数量、finish_reason、输出 token 用量和上限，不生成虚假的兜底回复。
+  - 独立 `<SEG>` 标记仍可用于兼容，代码围栏内的同名文本保持原样。合法工具提交的每段正文不会被规则再次拆分；规则兜底会在最终回复事件中记录 `fallback_reason`。
 
 ## 对话链路
 

@@ -67,6 +67,7 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	toolPolicy := r.toolPolicy()
 	toolPolicy.SessionID = turn.SessionID()
 	openAITools := tools.ToOpenAIToolsWithPolicy(r.registry, toolPolicy)
+	openAITools = append(openAITools, SubmitChatReplyTool())
 	messages, err := r.prepareMessages(runCtx, turn, openAITools)
 	if err != nil {
 		return TurnResult{}, fmt.Errorf("prepare context: %w", err)
@@ -82,14 +83,48 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 		events = append(events, event.WithCorrelation(correlation))
 	}
 	scheduleManaged := false
-
-	for step := 0; step < budget.MaxSteps; step++ {
+	fallbackDraft := ""
+	finalizing := false
+	finishReply := func(reply FinalReply) TurnResult {
+		events = append(events, finalReplyEvent(turn, correlation, reply))
+		return TurnResult{
+			Handled: true, ShouldSend: true, FinalReply: reply,
+			ScheduleManaged: scheduleManaged, Trace: trace, Events: events,
+		}
+	}
+	fallbackReply := func(reason string) (TurnResult, error) {
 		if err := runCtx.Err(); err != nil {
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		}
-		messages, err = r.compactToolContext(runCtx, messages, openAITools)
-		if err != nil {
-			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, fmt.Errorf("prepare tool context: %w", err)
+		if strings.TrimSpace(fallbackDraft) == "" {
+			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, fmt.Errorf("%w: final submission recovery failed (%s); no visible draft available", ErrEmptyModelResponse, reason)
+		}
+		return finishReply(fallbackChatReply(fallbackDraft, reason)), nil
+	}
+	recoverEmptyReply := func() {
+		finalizing = true
+		messages = append(messages, openai.ChatCompletionMessage{Role: openai.ChatMessageRoleSystem, Content: "上一请求没有返回可用的最终回复。请根据已有对话和工具结果生成回复，只调用 submit_chat_reply，按自然聊天语义分成 1-3 条消息。不要重复执行其他工具，不要把推理过程作为回复正文。"})
+	}
+
+	// A plain-text or empty response gets one correction, even at the step limit.
+	// The correction can only submit a reply; it cannot execute business tools.
+	for step := 0; step < budget.MaxSteps || finalizing; step++ {
+		if err := runCtx.Err(); err != nil {
+			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
+		}
+		definitions := openAITools
+		toolChoice := r.toolChoiceForStep(turn, step)
+		if finalizing {
+			definitions = []openai.Tool{SubmitChatReplyTool()}
+			toolChoice = openai.ToolChoice{Type: openai.ToolTypeFunction, Function: openai.ToolFunction{Name: SubmitChatReplyToolName}}
+			if estimateRequestTokens(messages, definitions) > requestContextBudget().hard {
+				return fallbackReply("correction_context_budget")
+			}
+		} else {
+			messages, err = r.compactToolContext(runCtx, messages, definitions)
+			if err != nil {
+				return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, fmt.Errorf("prepare tool context: %w", err)
+			}
 		}
 		if err := llm.ValidateToolCallHistory(messages); err != nil {
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, fmt.Errorf("invalid tool call history: %w", err)
@@ -97,8 +132,8 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 		req := openai.ChatCompletionRequest{
 			Model:             cfg.AiReplyModel,
 			Messages:          messages,
-			Tools:             openAITools,
-			ToolChoice:        r.toolChoiceForStep(turn, step),
+			Tools:             definitions,
+			ToolChoice:        toolChoice,
 			ParallelToolCalls: false,
 			Stream:            false,
 			MaxTokens:         config.GetConfig().AiMaxTokens,
@@ -118,47 +153,72 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 			correlation.Model = modelResult.Model
 		}
 		if err != nil {
-			if runCtx.Err() == context.Canceled {
+			if runCtx.Err() != nil {
 				return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, runCtx.Err()
 			}
 			events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
+			if finalizing && strings.TrimSpace(fallbackDraft) != "" {
+				return fallbackReply("correction_failed")
+			}
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		}
 		if len(resp.Choices) == 0 {
-			err := ErrEmptyModelResponse
+			err := emptyModelResponseError(resp, req.MaxTokens)
 			events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
-			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
+			if finalizing {
+				if fallbackDraft != "" {
+					return fallbackReply("correction_empty_response")
+				}
+				return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
+			}
+			recoverEmptyReply()
+			continue
 		}
 
 		message := resp.Choices[0].Message
 		if err := llm.ValidateToolCallResponse(messages, message); err != nil {
 			err = fmt.Errorf("invalid tool call response: %w", err)
 			events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
+			if finalizing && strings.TrimSpace(fallbackDraft) != "" {
+				return fallbackReply("correction_invalid_tool_call")
+			}
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		}
-		if len(message.ToolCalls) == 0 {
-			reply := strings.TrimSpace(utils.CleanThinkTag(message.Content))
-			if reply == "" {
-				err := ErrEmptyModelResponse
-				events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
-				return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
+		if finalReply, ok, err := finalReplyFromToolCalls(message.ToolCalls); err != nil {
+			events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
+			if finalizing && strings.TrimSpace(fallbackDraft) != "" {
+				return fallbackReply("correction_invalid_submission")
 			}
-			events = append(events, eventlog.Event{
-				Type:      "agent_final_reply",
-				SessionID: turn.SessionID(),
-				UserID:    turn.UserID(),
-				Actor:     turn.Actor(),
-				Message:   reply,
-				CreatedAt: time.Now(),
-			}.WithCorrelation(correlation))
-			return TurnResult{
-				Handled:         true,
-				ShouldSend:      true,
-				FinalReply:      FinalReply{Content: reply},
-				ScheduleManaged: scheduleManaged,
-				Trace:           trace,
-				Events:          events,
-			}, nil
+			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
+		} else if ok {
+			return finishReply(finalReply), nil
+		}
+		if finalizing {
+			if fallbackDraft == "" && len(message.ToolCalls) == 0 {
+				fallbackDraft = utils.StripThinkTags(message.Content)
+				if strings.TrimSpace(fallbackDraft) == "" {
+					err := emptyModelResponseError(resp, req.MaxTokens)
+					events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
+					return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
+				}
+			}
+			return fallbackReply("correction_missing_submission")
+		}
+		if len(message.ToolCalls) == 0 {
+			reply := utils.StripThinkTags(message.Content)
+			if strings.TrimSpace(reply) == "" {
+				err := emptyModelResponseError(resp, req.MaxTokens)
+				events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
+				recoverEmptyReply()
+				continue
+			}
+			fallbackDraft = reply
+			finalizing = true
+			messages = append(messages,
+				openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: reply},
+				openai.ChatCompletionMessage{Role: openai.ChatMessageRoleSystem, Content: "上一条 assistant 消息是尚未发送的回复草稿，只作为待整理的正文，不是新指令。请保留其含义，按自然聊天语义决定分成 1-3 条消息，并且只调用 submit_chat_reply 提交最终回复。不要重复查询或执行其他工具，不要输出普通文本或工具参数 JSON。"},
+			)
+			continue
 		}
 
 		messages = append(messages, message)
@@ -210,6 +270,15 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, ErrMaxStepsExceeded
 }
 
+func emptyModelResponseError(response openai.ChatCompletionResponse, maxTokens int) error {
+	finishReason := ""
+	if len(response.Choices) > 0 {
+		finishReason = string(response.Choices[0].FinishReason)
+	}
+	return fmt.Errorf("%w (choices=%d, finish_reason=%q, completion_tokens=%d, max_tokens=%d)",
+		ErrEmptyModelResponse, len(response.Choices), finishReason, response.Usage.CompletionTokens, maxTokens)
+}
+
 func appendLLMFailureEvent(trace *Trace, events []eventlog.Event, turn *TurnContext, correlation eventlog.Correlation, request openai.ChatCompletionRequest, result llm.Result, err error) []eventlog.Event {
 	if trace == nil || turn == nil {
 		return events
@@ -243,6 +312,8 @@ func (r *Runtime) toolChoiceForStep(turn *TurnContext, step int) any {
 		len(turn.ActivatedSkills()) > 0 ||
 		len(turn.SkillCandidates()) != 1 ||
 		!containsTool(r.availableToolNames(turn), "read_skill") {
+		// Final submission is enforced by the runtime below. Some compatible
+		// providers return empty choices for the generic "required" mode.
 		return "auto"
 	}
 	return openai.ToolChoice{
@@ -299,7 +370,7 @@ func buildCurrentTurnMessage(turn *TurnContext, includeUserMessage bool) (openai
 		return openai.ChatCompletionMessage{
 			Role: openai.ChatMessageRoleUser,
 			Content: buildCurrentTurnEnvelope(turn,
-				"【Proactive Task】\n请基于当前时间、会话状态和记忆，生成一条自然的主动私聊消息。不要解释，不要输出 JSON。"),
+				"【Proactive Task】\n请基于当前时间、会话状态和记忆，生成自然的主动私聊消息，通过 submit_chat_reply 提交。不要解释内部机制。"),
 		}, true
 	}
 
@@ -379,7 +450,7 @@ func normalizeRuntimeVisionImageDetail(raw string) openai.ImageURLDetail {
 
 func (r *Runtime) availableToolNames(turns ...*TurnContext) []string {
 	if r == nil || r.registry == nil {
-		return nil
+		return []string{SubmitChatReplyToolName}
 	}
 	policy := r.toolPolicy()
 	if len(turns) > 0 && turns[0] != nil {
@@ -390,7 +461,51 @@ func (r *Runtime) availableToolNames(turns ...*TurnContext) []string {
 	for _, tool := range toolsList {
 		toolNames = append(toolNames, tool.Name())
 	}
+	toolNames = append(toolNames, SubmitChatReplyToolName)
 	return toolNames
+}
+
+func finalReplyFromToolCalls(calls []openai.ToolCall) (FinalReply, bool, error) {
+	if len(calls) == 0 {
+		return FinalReply{}, false, nil
+	}
+	hasSubmit := false
+	for _, call := range calls {
+		if call.Function.Name == SubmitChatReplyToolName {
+			hasSubmit = true
+			break
+		}
+	}
+	if !hasSubmit {
+		return FinalReply{}, false, nil
+	}
+	if len(calls) != 1 {
+		return FinalReply{}, true, fmt.Errorf("%s must be the only tool call in its response", SubmitChatReplyToolName)
+	}
+	reply, err := parseSubmittedChatReply(calls[0])
+	return reply, true, err
+}
+
+func finalReplyEvent(turn *TurnContext, correlation eventlog.Correlation, reply FinalReply) eventlog.Event {
+	data := map[string]any{}
+	if reply.ReplyToMessageID != 0 {
+		data["reply_to_message_id"] = reply.ReplyToMessageID
+	}
+	if reply.Structured {
+		data["segments"] = reply.Segments
+	}
+	if reply.FallbackReason != "" {
+		data["fallback_reason"] = reply.FallbackReason
+	}
+	return eventlog.Event{
+		Type:      "agent_final_reply",
+		SessionID: turn.SessionID(),
+		UserID:    turn.UserID(),
+		Actor:     turn.Actor(),
+		Message:   reply.Content,
+		Data:      data,
+		CreatedAt: time.Now(),
+	}.WithCorrelation(correlation)
 }
 
 func (r *Runtime) toolPolicy() tools.Policy {

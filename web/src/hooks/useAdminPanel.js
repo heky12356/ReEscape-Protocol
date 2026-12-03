@@ -271,7 +271,12 @@ export function useAdminPanel() {
     setLoadingLogs(true);
     setError("");
     try {
-      const files = await adminApi.getLogFiles();
+      const response = await adminApi.getLogFiles();
+      const files = Array.isArray(response)
+        ? response
+        : Array.isArray(response?.files)
+          ? response.files
+          : [];
       setLogFiles(files || []);
       if (files?.length) {
         const target = selectedLogFile || files[0].name;

@@ -157,7 +157,11 @@ func (s *server) handlePersonalityStatus(c *gin.Context) {
 }
 
 func (s *server) sqliteLogContent(c *gin.Context, stream bool) {
-	kind := c.DefaultQuery("file", "application")
+	setNoCacheHeaders(c)
+	kind := strings.TrimSpace(c.Query("file"))
+	if kind == "" {
+		kind = "application"
+	}
 	if kind != "application" && kind != "ai_raw" {
 		c.JSON(400, gin.H{"error": "unknown database log"})
 		return

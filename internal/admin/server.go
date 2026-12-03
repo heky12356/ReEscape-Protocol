@@ -184,6 +184,10 @@ type logFileInfo struct {
 	ModTime time.Time `json:"modTime"`
 }
 
+type logFilesResponse struct {
+	Files []logFileInfo `json:"files"`
+}
+
 type logContentResponse struct {
 	File    string `json:"file"`
 	Lines   int    `json:"lines"`
@@ -852,7 +856,7 @@ func (s *server) handleAffection(c *gin.Context) {
 
 func (s *server) handleLogFiles(c *gin.Context) {
 	if s.persistence != nil && s.persistence.Database() != nil {
-		c.JSON(200, gin.H{"files": []logFileInfo{{Name: "application"}, {Name: "ai_raw"}}})
+		c.JSON(http.StatusOK, logFilesResponse{Files: []logFileInfo{{Name: "application"}, {Name: "ai_raw"}}})
 		return
 	}
 	setNoCacheHeaders(c)
@@ -862,7 +866,7 @@ func (s *server) handleLogFiles(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, logFiles)
+	c.JSON(http.StatusOK, logFilesResponse{Files: logFiles})
 }
 
 func (s *server) handleLogContent(c *gin.Context) {

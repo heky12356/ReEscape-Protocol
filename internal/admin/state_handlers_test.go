@@ -101,6 +101,25 @@ func TestStateAPIAuthenticationFiltersAndPagination(t *testing.T) {
 	}
 }
 
+func TestLogFilesUseStableResponseShapeWithSQLite(t *testing.T) {
+	_, engine := setupStateAdmin(t, "sqlite")
+	response := stateRequest(engine, "GET", "/api/admin/logs/files", true)
+	if response.Code != http.StatusOK {
+		t.Fatalf("log files status = %d: %s", response.Code, response.Body)
+	}
+	var payload struct {
+		Files []struct {
+			Name string `json:"name"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Files) != 2 || payload.Files[0].Name != "application" || payload.Files[1].Name != "ai_raw" {
+		t.Fatalf("unexpected log files response: %s", response.Body)
+	}
+}
+
 func TestStateAPIRunningBackendAndRebuildBoundaries(t *testing.T) {
 	p, engine := setupStateAdmin(t, "file")
 	cfg := config.GetConfig()

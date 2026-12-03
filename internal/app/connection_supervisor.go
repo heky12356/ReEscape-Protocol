@@ -18,7 +18,6 @@ func RunConnectionSupervisor(ctx context.Context, components *Components) {
 		return
 	}
 	cfg := config.GetConfig()
-	host := cfg.Hostadd + ":" + cfg.WsPort
 	initial := durationMs(cfg.OneBotReconnectInitialMs, time.Second)
 	maximum := durationMs(cfg.OneBotReconnectMaxMs, 30*time.Second)
 	if maximum < initial {
@@ -30,6 +29,8 @@ func RunConnectionSupervisor(ctx context.Context, components *Components) {
 		if ctx.Err() != nil {
 			return
 		}
+		connectionConfig := config.GetConfig()
+		host := connectionConfig.Hostadd + ":" + connectionConfig.WsPort
 		conn, err := connect.Init(host)
 		if err != nil {
 			utils.Error("OneBot 连接失败(attempt=%d): %v", attempt+1, err)
@@ -38,7 +39,7 @@ func RunConnectionSupervisor(ctx context.Context, components *Components) {
 			continue
 		}
 		backoff = initial
-		utils.Info("OneBot 连接成功: %s", host)
+		utils.Info("OneBot 连接成功")
 		metricsConnected(true)
 
 		sessionCtx, cancel := context.WithCancel(ctx)

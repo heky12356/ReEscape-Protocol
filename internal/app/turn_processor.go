@@ -42,7 +42,6 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 			}
 
 			sessionID := state.BuildSessionID(msg.User_id, msg.Group_id, msg.Type)
-			state.GetManager().CancelActiveDelivery(sessionID)
 			enrichedParts := service.EnrichMessageParts(c, msg.Parts)
 			if len(enrichedParts) == 0 {
 				enrichedParts = append([]model.MessagePart(nil), msg.Parts...)
@@ -74,6 +73,7 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 				GroupID:         msg.Group_id,
 				ChatType:        msg.Type,
 				MessageID:       msg.MessageID,
+				UserRevision:    msg.UserRevision,
 				MessageIDs:      messageIDs,
 				RawSegments:     rawSegments,
 				RawSegmentTimes: rawSegmentTimes,
@@ -89,7 +89,7 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 			if err := pipeline.Run(&messageCtx); err != nil {
 				var skipErr *inbound.SkipError
 				if errors.As(err, &skipErr) {
-					clearPendingUserTurnIfMarked(sessionID)
+					clearPendingUserTurnIfMarked(sessionID, msg.UserRevision)
 					utils.Infow("message skipped",
 						utils.String("request_id", messageCtx.RequestID),
 						utils.String("session_id", sessionID),
@@ -111,7 +111,7 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 					}
 					continue
 				}
-				clearPendingUserTurnIfMarked(sessionID)
+				clearPendingUserTurnIfMarked(sessionID, msg.UserRevision)
 				utils.Errorw("message pipeline failed",
 					utils.String("request_id", messageCtx.RequestID),
 					utils.String("session_id", sessionID),
@@ -129,13 +129,13 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 			}
 
 			state.GetManager().EnsureSession(sessionID, msg.User_id, msg.Group_id, msg.Type)
-			state.GetManager().BeginUserTurn(sessionID, startedAt)
+			messageCtx.UserRevision = state.GetManager().BeginUserTurnRevision(sessionID, msg.UserRevision, startedAt)
 			userTurnEnded := false
 			endUserTurn := func() {
 				if userTurnEnded {
 					return
 				}
-				state.GetManager().EndUserTurn(sessionID, time.Now())
+				state.GetManager().EndUserTurnRevision(sessionID, messageCtx.UserRevision, time.Now())
 				userTurnEnded = true
 			}
 			appendTurnGateEvent(ctx, eventStore, "user_turn_started", sessionID, msg.User_id, map[string]any{
@@ -165,6 +165,14 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 
 			result, err := processMessageTurn(ctx, c, messageCtx, agentRuntime, eventStore)
 			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					endUserTurn()
+					appendTurnGateEvent(ctx, eventStore, "user_turn_superseded", sessionID, msg.User_id, map[string]any{
+						"request_id": messageCtx.RequestID,
+						"revision":   messageCtx.UserRevision,
+					})
+					continue
+				}
 				utils.Errorw("agent turn processing failed",
 					utils.String("request_id", messageCtx.RequestID),
 					utils.String("session_id", sessionID),
@@ -253,6 +261,11 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 	if runtime == nil {
 		return nil, fmt.Errorf("ReAct runtime is unavailable")
 	}
+	turnCtx, finish := state.GetManager().BeginUserReply(ctx, messageCtx.SessionID, messageCtx.UserRevision)
+	defer finish()
+	if err := turnCtx.Err(); err != nil {
+		return nil, err
+	}
 
 	turn := agent.NewTurnContext(agent.TurnInput{
 		RequestID:                  messageCtx.RequestID,
@@ -276,8 +289,17 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 		Actor:                      agent.ActorUser,
 	})
 
-	agentResult, err := runtime.RunTurn(ctx, turn)
+	agentResult, err := runtime.RunTurn(turnCtx, turn)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			// Preserve facts from tools that finished before supersession.
+			if eventStore != nil && len(agentResult.Events) > 0 {
+				if appendErr := eventStore.Append(ctx, agentResult.Events...); appendErr != nil {
+					utils.Warn("append superseded agent events failed: %v", appendErr)
+				}
+			}
+			return nil, err
+		}
 		if eventStore != nil {
 			if len(agentResult.Events) > 0 {
 				if appendErr := eventStore.Append(ctx, agentResult.Events...); appendErr != nil {
@@ -298,7 +320,7 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 
 	reply := strings.TrimSpace(agentResult.FinalReply.Content)
 	if agentResult.ShouldSend && reply != "" {
-		delivery := service.DeliverTurnReply(ctx, c, service.DeliveryRequest{TurnID: messageCtx.RequestID, SourceTurnID: messageCtx.RequestID, SessionID: messageCtx.SessionID, UserID: messageCtx.UserID, Reply: reply})
+		delivery := service.DeliverTurnReply(turnCtx, c, service.DeliveryRequest{TurnID: messageCtx.RequestID, SourceTurnID: messageCtx.RequestID, SessionID: messageCtx.SessionID, UserID: messageCtx.UserID, UserRevision: messageCtx.UserRevision, Reply: reply})
 		agentResult.Events = append(agentResult.Events, deliveryEvents(delivery, messageCtx.UserID)...)
 		if delivery.Status != service.DeliveryResultDelivered && delivery.Status != service.DeliveryResultPartial {
 			if eventStore != nil {
@@ -392,9 +414,9 @@ func recordAssistantConversationTurn(sessionID, reply string, proactive bool, re
 	state.GetManager().RecordAssistantTurn(sessionID, trimmed, recordedAt, proactive)
 }
 
-func clearPendingUserTurnIfMarked(sessionID string) {
-	if state.GetManager().HasPendingOrRunningUserTurn(sessionID) {
-		state.GetManager().EndUserTurn(sessionID, time.Now())
+func clearPendingUserTurnIfMarked(sessionID string, revision uint64) {
+	if revision != 0 {
+		state.GetManager().EndUserTurnRevision(sessionID, revision, time.Now())
 	}
 }
 

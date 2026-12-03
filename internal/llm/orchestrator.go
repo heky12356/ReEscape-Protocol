@@ -78,7 +78,7 @@ func (o *Orchestrator) Complete(ctx context.Context, task Task, request openai.C
 	}
 	requestID := utils.NewRequestID("model")
 	for _, provider := range o.providers {
-		response, err := provider.Complete(ctx, request)
+		response, err := completeWithCancellation(ctx, provider, request)
 		if err != nil {
 			snapshot := NewFailureSnapshot(task, provider.Name(), request.Model, requestID, request, err)
 			return Result{Task: task, Provider: provider.Name(), Model: request.Model, RequestID: requestID, Failure: &snapshot}, err
@@ -92,4 +92,30 @@ func (o *Orchestrator) Complete(ctx context.Context, task Task, request openai.C
 	err := fmt.Errorf("no LLM provider available for task %s", task)
 	snapshot := NewFailureSnapshot(task, "", request.Model, requestID, request, err)
 	return Result{Task: task, Model: request.Model, RequestID: requestID, Failure: &snapshot}, err
+}
+
+// A cancelled turn releases the processor even if a provider returns late.
+// Its buffered result is discarded and never reaches tools or delivery.
+func completeWithCancellation(ctx context.Context, provider Provider, request openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return openai.ChatCompletionResponse{}, err
+	}
+	type completion struct {
+		response openai.ChatCompletionResponse
+		err      error
+	}
+	done := make(chan completion, 1)
+	go func() {
+		response, err := provider.Complete(ctx, request)
+		done <- completion{response: response, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return openai.ChatCompletionResponse{}, ctx.Err()
+	case result := <-done:
+		if err := ctx.Err(); err != nil {
+			return openai.ChatCompletionResponse{}, err
+		}
+		return result.response, result.err
+	}
 }

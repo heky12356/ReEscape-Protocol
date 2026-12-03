@@ -25,6 +25,11 @@ func validateConfig(cfg *Config) error {
 	if cfg == nil {
 		return fmt.Errorf("config is nil")
 	}
+	if cfg.OneBotWSURL != "" {
+		if _, err := ParseOneBotWSURL(cfg.OneBotWSURL); err != nil {
+			return err
+		}
+	}
 	switch strings.ToLower(strings.TrimSpace(cfg.PersistenceBackend)) {
 	case "", "file":
 	case "sqlite":
@@ -89,7 +94,7 @@ func changedScopes(before, after *Config) []ConfigScope {
 		return []ConfigScope{ScopeBot, ScopeModel, ScopeSkill, ScopeLogging, ScopeRuntime, ScopeStorage}
 	}
 	result := make([]ConfigScope, 0, 6)
-	if !reflect.DeepEqual([]any{before.Hostadd, before.WsPort, before.HttpPort, before.TargetId, before.Token, before.AdminListenHost, before.AdminAPIKey, before.AdminCookieSecure, before.AdminCORSOrigins, before.OneBotDialTimeoutMs, before.OneBotReconnectInitialMs, before.OneBotReconnectMaxMs, before.OneBotHeartbeatIntervalMs, before.OneBotReadTimeoutMs, before.ShutdownTimeoutMs}, []any{after.Hostadd, after.WsPort, after.HttpPort, after.TargetId, after.Token, after.AdminListenHost, after.AdminAPIKey, after.AdminCookieSecure, after.AdminCORSOrigins, after.OneBotDialTimeoutMs, after.OneBotReconnectInitialMs, after.OneBotReconnectMaxMs, after.OneBotHeartbeatIntervalMs, after.OneBotReadTimeoutMs, after.ShutdownTimeoutMs}) {
+	if before.OneBotWSURL != after.OneBotWSURL || !reflect.DeepEqual([]any{before.Hostadd, before.WsPort, before.HttpPort, before.TargetId, before.Token, before.AdminListenHost, before.AdminAPIKey, before.AdminCookieSecure, before.AdminCORSOrigins, before.OneBotDialTimeoutMs, before.OneBotReconnectInitialMs, before.OneBotReconnectMaxMs, before.OneBotHeartbeatIntervalMs, before.OneBotReadTimeoutMs, before.ShutdownTimeoutMs}, []any{after.Hostadd, after.WsPort, after.HttpPort, after.TargetId, after.Token, after.AdminListenHost, after.AdminAPIKey, after.AdminCookieSecure, after.AdminCORSOrigins, after.OneBotDialTimeoutMs, after.OneBotReconnectInitialMs, after.OneBotReconnectMaxMs, after.OneBotHeartbeatIntervalMs, after.OneBotReadTimeoutMs, after.ShutdownTimeoutMs}) {
 		result = append(result, ScopeBot)
 	}
 	if !reflect.DeepEqual([]any{before.AiKEY, before.AiBaseUrl, before.AiModel, before.AiReplyModel, before.AiMemoryModel, before.AiPlannerModel, before.AiProfile, before.AiConfigFile, before.AiTemperature, before.AiMaxTokens, before.AiTimeout, before.AiRetryCount, before.AiRateLimit, before.AiTopP, before.EnableWebTools, before.WebSearchProvider, before.WebSearchEndpoint, before.WebSearchAPIKey}, []any{after.AiKEY, after.AiBaseUrl, after.AiModel, after.AiReplyModel, after.AiMemoryModel, after.AiPlannerModel, after.AiProfile, after.AiConfigFile, after.AiTemperature, after.AiMaxTokens, after.AiTimeout, after.AiRetryCount, after.AiRateLimit, after.AiTopP, after.EnableWebTools, after.WebSearchProvider, after.WebSearchEndpoint, after.WebSearchAPIKey}) {

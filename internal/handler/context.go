@@ -19,6 +19,7 @@ type MessageContext struct {
 	GroupID                    int64
 	ChatType                   int
 	MessageID                  int64
+	UserRevision               uint64
 	MessageIDs                 []int64
 	RawSegments                []string
 	RawSegmentTimes            []int64

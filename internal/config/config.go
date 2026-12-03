@@ -46,6 +46,7 @@ type Config struct {
 	AdminCookieSecure                 bool
 	AdminCORSOrigins                  []string
 	OneBotDialTimeoutMs               int
+	OneBotWSURL                       string
 	OneBotReconnectInitialMs          int
 	OneBotReconnectMaxMs              int
 	OneBotHeartbeatIntervalMs         int
@@ -207,6 +208,7 @@ func init() {
 	config.AdminAPIKey = os.Getenv("ADMIN_API_KEY")
 	config.AdminCORSOrigins = getStringArrayEnv("ADMIN_CORS_ORIGINS", []string{"http://127.0.0.1:8088", "http://localhost:8088", "http://localhost:5173"})
 	config.OneBotDialTimeoutMs = getIntEnv("ONEBOT_DIAL_TIMEOUT_MS", 10000)
+	config.OneBotWSURL = strings.TrimSpace(os.Getenv("ONEBOT_WS_URL"))
 	config.OneBotReconnectInitialMs = getIntEnv("ONEBOT_RECONNECT_INITIAL_MS", 1000)
 	config.OneBotReconnectMaxMs = getIntEnv("ONEBOT_RECONNECT_MAX_MS", 30000)
 	config.OneBotHeartbeatIntervalMs = getIntEnv("ONEBOT_HEARTBEAT_INTERVAL_MS", 15000)
@@ -462,11 +464,11 @@ func normalizeTavilyTopic(value string) string {
 }
 
 func buildBasePrompt(enableSpaceSegmentDelimiter bool) string {
-	segmentInstruction := `1. 回复时优先使用 "$" 作为分段标记；如果自然输出段落之间有空行，也可以使用连续两个换行分段，每段内容应该简短自然`
-	replyFormatExample := "第一段内容$第二段内容$第三段内容 或 第一段内容\n\n第二段内容\n\n第三段内容"
+	segmentInstruction := `1. 回复时优先使用 "$" 作为分段标记；也可以使用换行分段，单个换行或空行都会拆成独立消息，每段内容应该简短自然`
+	replyFormatExample := "第一段内容$第二段内容$第三段内容 或 第一段内容\n第二段内容\n第三段内容"
 	if enableSpaceSegmentDelimiter {
-		segmentInstruction = `1. 回复时优先使用 "$" 作为分段标记；如果你更自然地输出空行或空格分段，也可以分别用连续两个换行或空格隔开各段`
-		replyFormatExample = "第一段内容$第二段内容$第三段内容 或 第一段内容\n\n第二段内容\n\n第三段内容 或 第一段内容 第二段内容 第三段内容"
+		segmentInstruction = `1. 回复时优先使用 "$" 作为分段标记；也可以使用换行分段，单个换行或空行都会拆成独立消息；没有 "$" 或换行时，也可以用空格隔开各段`
+		replyFormatExample = "第一段内容$第二段内容$第三段内容 或 第一段内容\n第二段内容\n第三段内容 或 第一段内容 第二段内容 第三段内容"
 	}
 
 	return strings.TrimSpace(`

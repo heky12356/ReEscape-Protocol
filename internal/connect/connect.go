@@ -20,15 +20,23 @@ func SetConnected(value bool) { connected.Store(value) }
 func IsConnected() bool { return connected.Load() }
 
 func Init(host string) (*websocket.Conn, error) {
-	timeout := time.Duration(config.GetConfig().OneBotDialTimeoutMs) * time.Millisecond
+	cfg := config.GetConfig()
+	timeout := time.Duration(cfg.OneBotDialTimeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	u := url.URL{Scheme: "ws", Host: host, Path: "/ws"}
+	if cfg.OneBotWSURL != "" {
+		endpoint, err := config.ParseOneBotWSURL(cfg.OneBotWSURL)
+		if err != nil {
+			return nil, err
+		}
+		u = *endpoint
+	}
 	utils.Info("连接到 %s", u.String())
 
 	header := http.Header{}
-	header.Set("Authorization", "Bearer "+config.GetConfig().Token)
+	header.Set("Authorization", "Bearer "+cfg.Token)
 
 	// 建立 WebSocket 连接
 	dialer := *websocket.DefaultDialer

@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"project-yume/internal/connect"
+	"project-yume/internal/inbound"
 	"project-yume/internal/metrics"
 	"project-yume/internal/model"
-	"project-yume/internal/state"
 	"project-yume/internal/utils"
 
 	"github.com/gorilla/websocket"
@@ -59,13 +59,14 @@ func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context
 				)
 				continue
 			}
-			state.GetManager().CancelActiveDelivery(state.BuildSessionID(msg.User_id, msg.Group_id, func() int {
-				if msg.Message_type == "group" {
-					return 0
-				}
-				return 1
-			}()))
-
+			// Lifecycle, heartbeat, notice, request and self-sent events must not
+			// enter the message pipeline or interrupt an active delivery.
+			if msg.Post_type != "message" || (msg.Message_type != "private" && msg.Message_type != "group") {
+				continue
+			}
+			if msg.Self_id != 0 && msg.User_id == msg.Self_id {
+				continue
+			}
 			internalMsg := model.Msg{
 				Message:   msg.Raw_message,
 				Parts:     buildIncomingMessageParts(msg),
@@ -81,6 +82,21 @@ func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context
 				}(),
 			}
 
+			var accepted bool
+			internalMsg, accepted = inbound.RegisterUserMessage(internalMsg)
+			if !accepted {
+				continue
+			}
+			if internalMsg.UserRevision != 0 {
+				// After invalidation this message must reach aggregation so that
+				// there is a replacement for the cancelled reply.
+				select {
+				case msgChan <- internalMsg:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				continue
+			}
 			select {
 			case msgChan <- internalMsg:
 			case <-time.After(100 * time.Millisecond):

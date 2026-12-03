@@ -4,11 +4,16 @@
 
 ## 连接和运行
 
-- `HOSTADD`、`WsPort`、`HttpPort`、`Token`：OneBot 与管理服务连接参数
+- `ONEBOT_WS_URL`：可选的 OneBot 11 完整 WebSocket 地址，优先于 `HOSTADD`、`WsPort`。例如 `ws://127.0.0.1:3001/`；具体路径以接入端的正向 WebSocket 配置为准。留空时继续连接 `ws://HOSTADD:WsPort/ws`。支持 `ws://`、`wss://` 和自定义路径，鉴权使用独立的 `Token`，URL 不接受用户信息、查询参数或片段。
+- `HOSTADD`、`WsPort`：未设置 `ONEBOT_WS_URL` 时使用的兼容连接参数
+- `HttpPort`：本项目管理服务端口，与 QQ 接入端的 HTTP 端口无关
+- `Token`：OneBot access token，通过 `Authorization: Bearer ...` 发送
 - `TARGETID`：机器人主要响应的目标会话
 - `DATA_DIR`、`LOG_DIR`、`LOG_LEVEL`、`LOG_FORMAT`：数据、日志和日志格式
 - `ONEBOT_RECONNECT_INITIAL_MS`、`ONEBOT_RECONNECT_MAX_MS`：断线重连退避范围
 - `ONEBOT_HEARTBEAT_INTERVAL_MS`、`ONEBOT_READ_TIMEOUT_MS`：连接保活参数
+
+修改连接地址或 Token 后重启机器人；配置重载本身不会立即切换已经建立的 WebSocket。接入端应提供同时支持 API 与事件的 OneBot 11 正向 WebSocket，并使用数组消息格式；如有相应开关，关闭自己发送的消息和离线消息上报。
 
 ## AI 和角色
 

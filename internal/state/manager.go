@@ -126,6 +126,7 @@ type StateManager struct {
 	openLoops        map[string]openloop.OpenLoop
 	intents          map[string]intent.Intent
 	activeDeliveries map[string]*ActiveDelivery
+	userTurnControls sync.Map // map[string]*userTurnControl; never persisted
 	store            storage.SnapshotStore
 	dirty            storage.DirtyMarker
 }
@@ -400,47 +401,15 @@ func (sm *StateManager) RecordAssistantTurn(sessionID, content string, at time.T
 }
 
 func (sm *StateManager) MarkPendingUserTurn(sessionID string, at time.Time) {
-	if at.IsZero() {
-		at = time.Now()
-	}
-
-	sm.mu.Lock()
-	session := sm.ensureSessionLocked(sessionID, 0, 0, 0)
-	session.PendingUserTurnAt = at
-	session.LastUpdated = at
-	sm.mu.Unlock()
-
-	sm.markDirty()
+	sm.ReceiveUserMessage(sessionID, "", at)
 }
 
 func (sm *StateManager) BeginUserTurn(sessionID string, at time.Time) {
-	if at.IsZero() {
-		at = time.Now()
-	}
-
-	sm.mu.Lock()
-	session := sm.ensureSessionLocked(sessionID, 0, 0, 0)
-	session.PendingUserTurnAt = time.Time{}
-	session.UserTurnInFlight = true
-	session.LastUpdated = at
-	sm.mu.Unlock()
-
-	sm.markDirty()
+	sm.BeginUserTurnRevision(sessionID, 0, at)
 }
 
 func (sm *StateManager) EndUserTurn(sessionID string, at time.Time) {
-	if at.IsZero() {
-		at = time.Now()
-	}
-
-	sm.mu.Lock()
-	session := sm.ensureSessionLocked(sessionID, 0, 0, 0)
-	session.PendingUserTurnAt = time.Time{}
-	session.UserTurnInFlight = false
-	session.LastUpdated = at
-	sm.mu.Unlock()
-
-	sm.markDirty()
+	sm.EndUserTurnRevision(sessionID, 0, at)
 }
 
 func (sm *StateManager) HasPendingOrRunningUserTurn(sessionID string) bool {
@@ -776,6 +745,10 @@ func (sm *StateManager) ClearConversation(sessionID string) {
 
 // ClearAllSessions 清空所有会话
 func (sm *StateManager) ClearAllSessions() {
+	sm.userTurnControls.Range(func(key, value any) bool {
+		sm.resetUserTurnControl(key.(string))
+		return true
+	})
 	sm.mu.Lock()
 	sm.sessions = make(map[string]*Session)
 	sm.openLoops = make(map[string]openloop.OpenLoop)
@@ -825,6 +798,7 @@ func (sm *StateManager) GetAllFlags(sessionID string) map[string]bool {
 
 // ResetSession 重置指定会话的所有状态。
 func (sm *StateManager) ResetSession(sessionID string) {
+	sm.resetUserTurnControl(sessionID)
 	sm.mu.Lock()
 	session := sm.sessions[sessionID]
 	if session != nil {

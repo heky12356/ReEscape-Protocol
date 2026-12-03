@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"strconv"
@@ -81,6 +82,7 @@ type DeliveryRequest struct {
 	SourceTurnID string
 	SessionID    string
 	UserID       int64
+	UserRevision uint64
 	IntentID     string
 	OpenLoopID   string
 	Reply        string
@@ -178,16 +180,15 @@ func DeliverTurnReply(ctx context.Context, conn *websocket.Conn, request Deliver
 	if request.TurnID == "" {
 		request.TurnID = request.SessionID
 	}
-	deliveryCtx, deliveryCancel, _ := state.GetManager().BeginActiveDelivery(ctx, request.SessionID, request.TurnID, request.TurnID)
+	deliveryCtx, deliveryCancel, started := state.GetManager().BeginReplyDelivery(ctx, request.SessionID, request.TurnID, request.TurnID, request.UserRevision, request.Proactive)
 	defer func() {
 		deliveryCancel()
-		state.GetManager().EndActiveDelivery(request.SessionID, request.TurnID)
+		if started {
+			state.GetManager().EndActiveDelivery(request.SessionID, request.TurnID)
+		}
 	}()
 
 	result := DeliverReply(deliveryCtx, conn, request)
-	if result.FirstCommitted {
-		state.GetManager().MarkDeliveryCommitted(request.SessionID, request.TurnID)
-	}
 	updateInterruptedReply(request.SessionID, request.TurnID, request.Reply, result)
 	return result
 }
@@ -310,9 +311,27 @@ func DeliverReply(ctx context.Context, conn *websocket.Conn, request DeliveryReq
 			}
 			oneBotText = fmt.Sprintf("[CQ:image,file=%s]", fileValue)
 		}
-		messageID, err := sendDeliveryItem(ctx, conn, request.UserID, oneBotText)
+		var writtenAt time.Time
+		messageID, err := sendDeliveryItemWithOptions(ctx, conn, request.UserID, oneBotText, connect.APIWriteOptions{
+			Guard: func(write func() error) error {
+				return state.GetManager().WriteUserReply(ctx, request.SessionID, request.UserRevision, func() error {
+					if request.Proactive && state.GetManager().HasPendingOrRunningUserTurn(request.SessionID) {
+						return context.Canceled
+					}
+					if isDeliveryCancelled(ctx, request.Cancel) {
+						return context.Canceled
+					}
+					return write()
+				})
+			},
+			OnWritten: func() {
+				writtenAt = time.Now()
+				result.FirstCommitted = true
+				state.GetManager().MarkDeliveryCommitted(request.SessionID, request.TurnID)
+			},
+		})
 		if err != nil {
-			if isDeliveryCancelled(ctx, request.Cancel) {
+			if errors.Is(err, context.Canceled) || (writtenAt.IsZero() && isDeliveryCancelled(ctx, request.Cancel)) {
 				itemResult.Status = DeliveryCancelled
 				itemResult.Error = "delivery cancelled"
 				markRemainingDeliveryItems(result.Items, i+1, DeliveryCancelled, "delivery cancelled")
@@ -328,7 +347,7 @@ func DeliverReply(ctx context.Context, conn *websocket.Conn, request DeliveryReq
 		}
 
 		itemResult.Status = DeliveryDelivered
-		itemResult.DeliveredAt = time.Now()
+		itemResult.DeliveredAt = writtenAt
 		itemResult.MessageID = messageID
 		result.FirstCommitted = true
 	}
@@ -342,11 +361,29 @@ func DeliverReply(ctx context.Context, conn *websocket.Conn, request DeliveryReq
 }
 
 func sendDeliveryItem(ctx context.Context, conn *websocket.Conn, userID int64, message string) (int64, error) {
+	return sendDeliveryItemWithOptions(ctx, conn, userID, message, connect.APIWriteOptions{})
+}
+
+func sendDeliveryItemWithOptions(ctx context.Context, conn *websocket.Conn, userID int64, message string, options connect.APIWriteOptions) (int64, error) {
 	if err := contextErr(ctx); err != nil {
 		return 0, err
 	}
-	resp, err := connect.CallAPI(conn, "send_private_msg", model.UserMessageParams{User_id: userID, Message: message})
+	written := false
+	onWritten := options.OnWritten
+	options.OnWritten = func() {
+		written = true
+		if onWritten != nil {
+			onWritten()
+		}
+	}
+	resp, err := connect.CallAPIContext(ctx, conn, "send_private_msg", model.UserMessageParams{User_id: userID, Message: message}, options)
 	if err != nil {
+		// A missing receipt does not undo a successful handoff. An explicit
+		// OneBot rejection still counts as failure and is reported normally.
+		if written && resp.Status == "" && resp.RetCode == 0 {
+			utils.Warn("message submitted to OneBot, receipt unavailable: %v", err)
+			return 0, nil
+		}
 		utils.Error("send private message failed: %v", err)
 		return 0, err
 	}
@@ -526,7 +563,7 @@ func updateInterruptedReply(sessionID, turnID, original string, result DeliveryR
 		state.GetManager().ClearInterruptedReply(sessionID, "resumed")
 		return
 	}
-	if !result.FirstCommitted {
+	if result.DeliveredCount == 0 {
 		return
 	}
 

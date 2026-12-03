@@ -1,9 +1,11 @@
 package connect
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -14,11 +16,15 @@ import (
 const (
 	outboundQueueSize    = 256
 	outboundEnqueueLimit = 200 * time.Millisecond
+	outboundWriteLimit   = 5 * time.Second
 )
 
 var errOutboundClosed = errors.New("outbound writer is closed")
 
 type queuedMessage struct {
+	ctx         context.Context
+	guard       func(func() error) error
+	phase       *atomic.Int32 // 0 queued, 1 writing, 2 cancelled before writing
 	messageType int
 	payload     []byte
 	result      chan error
@@ -65,7 +71,12 @@ func (w *outboundWriter) run(conn *websocket.Conn) {
 	for {
 		select {
 		case msg := <-w.queue:
-			err := conn.WriteMessage(msg.messageType, msg.payload)
+			err := msg.write(func() error {
+				if err := conn.SetWriteDeadline(time.Now().Add(outboundWriteLimit)); err != nil {
+					return err
+				}
+				return conn.WriteMessage(msg.messageType, msg.payload)
+			})
 			msg.result <- err
 			close(msg.result)
 		case <-w.stopCh:
@@ -80,6 +91,22 @@ func (w *outboundWriter) run(conn *websocket.Conn) {
 			}
 		}
 	}
+}
+
+func (msg queuedMessage) write(write func() error) error {
+	if !msg.phase.CompareAndSwap(0, 1) {
+		if err := msg.ctx.Err(); err != nil {
+			return err
+		}
+		return errOutboundClosed
+	}
+	if err := msg.ctx.Err(); err != nil {
+		return err
+	}
+	if msg.guard != nil {
+		return msg.guard(write)
+	}
+	return write()
 }
 
 // 按连接维护对应的单写协程实例。
@@ -106,6 +133,15 @@ func ensureOutboundWriter(conn *websocket.Conn) *outboundWriter {
 
 // WriteMessage 将消息放入队列，并由连接对应的单写协程串行写出。
 func WriteMessage(conn *websocket.Conn, messageType int, payload []byte) error {
+	return WriteMessageContext(context.Background(), conn, messageType, payload, nil)
+}
+
+// Cancellation removes a queued message logically. Once the writer has taken
+// ownership, wait for its result so a successful write is never called unsent.
+func WriteMessageContext(ctx context.Context, conn *websocket.Conn, messageType int, payload []byte, guard func(func() error) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	writer := ensureOutboundWriter(conn)
 	if writer == nil {
 		return errors.New("websocket connection is nil")
@@ -118,6 +154,9 @@ func WriteMessage(conn *websocket.Conn, messageType int, payload []byte) error {
 	}
 
 	req := queuedMessage{
+		ctx:         ctx,
+		guard:       guard,
+		phase:       &atomic.Int32{},
 		messageType: messageType,
 		payload:     append([]byte(nil), payload...),
 		result:      make(chan error, 1),
@@ -125,6 +164,8 @@ func WriteMessage(conn *websocket.Conn, messageType int, payload []byte) error {
 
 	select {
 	case writer.queue <- req:
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-time.After(outboundEnqueueLimit):
 		return fmt.Errorf("outbound queue is full")
 	case <-writer.stopCh:
@@ -135,7 +176,16 @@ func WriteMessage(conn *websocket.Conn, messageType int, payload []byte) error {
 	case err := <-req.result:
 		return err
 	case <-writer.stopCh:
-		return errOutboundClosed
+		if req.phase.CompareAndSwap(0, 2) {
+			return errOutboundClosed
+		}
+		return <-req.result
+	case <-ctx.Done():
+		if req.phase.CompareAndSwap(0, 2) {
+			return ctx.Err()
+		}
+		// A write is in progress: its result decides whether it committed.
+		return <-req.result
 	}
 }
 

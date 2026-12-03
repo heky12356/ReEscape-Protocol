@@ -1,6 +1,7 @@
 package connect
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -18,7 +19,16 @@ var (
 	apiResponseWaiters sync.Map // map[string]chan model.APIResponse
 )
 
+type APIWriteOptions struct {
+	Guard     func(func() error) error
+	OnWritten func()
+}
+
 func CallAPI(conn *websocket.Conn, action string, params interface{}) (model.APIResponse, error) {
+	return CallAPIContext(context.Background(), conn, action, params)
+}
+
+func CallAPIContext(ctx context.Context, conn *websocket.Conn, action string, params interface{}, options ...APIWriteOptions) (model.APIResponse, error) {
 	if conn == nil {
 		return model.APIResponse{}, fmt.Errorf("websocket connection is nil")
 	}
@@ -38,27 +48,62 @@ func CallAPI(conn *websocket.Conn, action string, params interface{}) (model.API
 		return model.APIResponse{}, err
 	}
 
-	if err := WriteMessage(conn, websocket.TextMessage, payload); err != nil {
+	var option APIWriteOptions
+	if len(options) > 0 {
+		option = options[0]
+	}
+	guard := func(write func() error) error {
+		commit := func() error {
+			if err := write(); err != nil {
+				return err
+			}
+			if option.OnWritten != nil {
+				option.OnWritten()
+			}
+			return nil
+		}
+		if option.Guard != nil {
+			return option.Guard(commit)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return commit()
+	}
+	if err := WriteMessageContext(ctx, conn, websocket.TextMessage, payload, guard); err != nil {
 		return model.APIResponse{}, err
 	}
+	// The request has crossed the send boundary. Cancellation may stop later
+	// segments, but must not erase this write while its receipt is pending.
 
 	timer := time.NewTimer(apiCallTimeout)
 	defer timer.Stop()
 
+	var resp model.APIResponse
+	var waitErr error
 	select {
-	case resp := <-waiter:
-		if resp.Status != "" && resp.Status != "ok" {
-			return resp, fmt.Errorf("onebot api %s failed: status=%s retcode=%d", action, resp.Status, resp.RetCode)
-		}
-		if resp.RetCode != 0 {
-			return resp, fmt.Errorf("onebot api %s failed: retcode=%d", action, resp.RetCode)
-		}
-		return resp, nil
+	case resp = <-waiter:
 	case <-timer.C:
-		return model.APIResponse{}, fmt.Errorf("onebot api %s timeout", action)
+		waitErr = fmt.Errorf("onebot api %s timeout", action)
 	case <-ConnectionDone(conn):
-		return model.APIResponse{}, fmt.Errorf("onebot api %s connection closed", action)
+		waitErr = fmt.Errorf("onebot api %s connection closed", action)
 	}
+	if waitErr != nil {
+		// A receipt already dispatched before disconnect/timeout takes
+		// precedence, especially an explicit rejection of a written message.
+		select {
+		case resp = <-waiter:
+		default:
+			return model.APIResponse{}, waitErr
+		}
+	}
+	if resp.Status != "" && resp.Status != "ok" {
+		return resp, fmt.Errorf("onebot api %s failed: status=%s retcode=%d", action, resp.Status, resp.RetCode)
+	}
+	if resp.RetCode != 0 {
+		return resp, fmt.Errorf("onebot api %s failed: retcode=%d", action, resp.RetCode)
+	}
+	return resp, nil
 }
 
 func DispatchAPIResponse(raw []byte) bool {

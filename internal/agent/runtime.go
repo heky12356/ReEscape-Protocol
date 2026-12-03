@@ -68,6 +68,9 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	scheduleManaged := false
 
 	for step := 0; step < budget.MaxSteps; step++ {
+		if err := runCtx.Err(); err != nil {
+			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
+		}
 		if err := llm.ValidateToolCallHistory(messages); err != nil {
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, fmt.Errorf("invalid tool call history: %w", err)
 		}
@@ -95,6 +98,9 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 			correlation.Model = modelResult.Model
 		}
 		if err != nil {
+			if runCtx.Err() == context.Canceled {
+				return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, runCtx.Err()
+			}
 			events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		}
@@ -137,6 +143,9 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 
 		messages = append(messages, message)
 		for _, call := range message.ToolCalls {
+			if err := runCtx.Err(); err != nil {
+				return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
+			}
 			execution := r.executor.Execute(runCtx, turn, call)
 			if strings.TrimSpace(execution.ToolCallID) != strings.TrimSpace(call.ID) {
 				return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, fmt.Errorf("tool result call_id mismatch: expected %s, got %s", call.ID, execution.ToolCallID)

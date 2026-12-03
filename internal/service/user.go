@@ -51,7 +51,7 @@ func splitReplySegments(text string) []string {
 	}
 
 	trimmed = normalizeReplyNewlines(trimmed)
-	if strings.Contains(trimmed, "$") || strings.Contains(trimmed, "\n\n") {
+	if strings.Contains(trimmed, "$") || strings.Contains(trimmed, "\n") {
 		return splitReplyDelimiters(trimmed)
 	}
 
@@ -68,8 +68,8 @@ func normalizeReplyNewlines(text string) string {
 }
 
 func splitReplyDelimiters(text string) []string {
-	text = strings.ReplaceAll(text, "$", "\n\n")
-	parts := strings.Split(text, "\n\n")
+	text = strings.ReplaceAll(text, "$", "\n")
+	parts := strings.Split(text, "\n")
 	segments := make([]string, 0, len(parts))
 	for _, part := range parts {
 		part = strings.TrimSpace(part)

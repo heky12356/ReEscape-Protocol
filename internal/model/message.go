@@ -7,6 +7,7 @@ type Msg struct {
 	User_id         int64         `json:"user_id"`
 	Group_id        int64         `json:"group_id"`
 	MessageID       int64         `json:"message_id"`
+	UserRevision    uint64        `json:"user_revision,omitempty"`
 	MessageIDs      []int64       `json:"message_ids,omitempty"`
 	RawSegments     []string      `json:"raw_segments,omitempty"`
 	RawSegmentTimes []int64       `json:"raw_segment_times,omitempty"`

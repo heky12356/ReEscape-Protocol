@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"project-yume/internal/character"
@@ -61,6 +62,9 @@ func ReloadRuntimeConfig() (err error) {
 	config.EnvFile = GetEnvFilePath()
 	config.Hostadd = getStringEnv("HOSTADD", config.Hostadd)
 	config.WsPort = getStringEnv("WsPort", config.WsPort)
+	if value, exists := os.LookupEnv("ONEBOT_WS_URL"); exists {
+		config.OneBotWSURL = strings.TrimSpace(value)
+	}
 	config.HttpPort = getStringEnv("HttpPort", "8088")
 	config.AiProfile = getStringEnv("AI_PROFILE", config.AiProfile)
 	config.AiConfigFile = GetAIConfigFilePath()

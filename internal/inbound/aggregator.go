@@ -54,10 +54,12 @@ func (a *MessageAggregator) Run(ctx context.Context, in <-chan model.Msg, out ch
 }
 
 func (a *MessageAggregator) handleMessage(ctx context.Context, msg model.Msg, out chan<- model.Msg) {
-	sessionID := state.BuildSessionID(msg.User_id, msg.Group_id, msg.Type)
-	if isTargetUserMessage(msg) {
-		state.GetManager().MarkPendingUserTurn(sessionID, messageTime(msg))
+	var accepted bool
+	msg, accepted = RegisterUserMessage(msg)
+	if !accepted {
+		return
 	}
+	sessionID := state.BuildSessionID(msg.User_id, msg.Group_id, msg.Type)
 
 	if !shouldAggregate(msg) {
 		if strings.TrimSpace(msg.Message) == "exit();" {
@@ -230,6 +232,7 @@ func (b *aggregationBucket) build() model.Msg {
 		User_id:         first.User_id,
 		Group_id:        first.Group_id,
 		MessageID:       last.MessageID,
+		UserRevision:    last.UserRevision,
 		MessageIDs:      messageIDs,
 		RawSegments:     segments,
 		RawSegmentTimes: segmentTimes,
@@ -252,4 +255,16 @@ func aggregationKey(msg model.Msg) string {
 	}
 
 	return fmt.Sprintf("fallback:%d:%d:%d:%s", msg.Type, msg.User_id, msg.Group_id, raw)
+}
+
+// RegisterUserMessage is shared by the receiver and standalone aggregators.
+// Already-registered messages retain their revision when aggregation starts.
+func RegisterUserMessage(msg model.Msg) (model.Msg, bool) {
+	if !isTargetUserMessage(msg) || msg.UserRevision != 0 {
+		return msg, true
+	}
+	sessionID := state.BuildSessionID(msg.User_id, msg.Group_id, msg.Type)
+	revision, accepted := state.GetManager().ReceiveUserMessage(sessionID, aggregationKey(msg), messageTime(msg))
+	msg.UserRevision = revision
+	return msg, accepted
 }

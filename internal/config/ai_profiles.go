@@ -7,21 +7,24 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"project-yume/internal/modeladapter"
 )
 
 const defaultAIConfigFilePath = "./config/ai_profiles.json"
 
 type AIProfile struct {
-	AIBaseURL        string  `json:"aiBaseUrl"`
-	AIModel          string  `json:"aiModel"`
-	AIKey            string  `json:"aiKey"`
-	AITemperature    float32 `json:"aiTemperature"`
-	AIMaxTokens      int     `json:"aiMaxTokens"`
-	AITimeout        int     `json:"aiTimeout"`
-	AIRetryCount     int     `json:"aiRetryCount"`
-	AIRateLimit      int     `json:"aiRateLimit"`
-	AIMaxConcurrency int     `json:"aiMaxConcurrency"`
-	AITopP           float32 `json:"aiTopP"`
+	AIModelAdapters  []modeladapter.Rule `json:"aiModelAdapters,omitempty"`
+	AIBaseURL        string              `json:"aiBaseUrl"`
+	AIModel          string              `json:"aiModel"`
+	AIKey            string              `json:"aiKey"`
+	AITemperature    float32             `json:"aiTemperature"`
+	AIMaxTokens      int                 `json:"aiMaxTokens"`
+	AITimeout        int                 `json:"aiTimeout"`
+	AIRetryCount     int                 `json:"aiRetryCount"`
+	AIRateLimit      int                 `json:"aiRateLimit"`
+	AIMaxConcurrency int                 `json:"aiMaxConcurrency"`
+	AITopP           float32             `json:"aiTopP"`
 }
 
 type AIProfileSet struct {
@@ -175,6 +178,9 @@ func ActiveAIProfile(set AIProfileSet) (string, AIProfile, error) {
 
 func ValidateAIProfile(profile AIProfile) error {
 	profile = normalizeAIProfile(profile)
+	if err := modeladapter.ValidateRules(profile.AIModelAdapters); err != nil {
+		return err
+	}
 	if strings.TrimSpace(profile.AIBaseURL) == "" {
 		return fmt.Errorf("aiBaseUrl is required")
 	}
@@ -208,6 +214,7 @@ func ValidateAIProfile(profile AIProfile) error {
 func loadActiveAIProfileIntoConfig() error {
 	fallbackName := normalizeAIProfileName(firstNonBlank(os.Getenv("AI_PROFILE"), config.AiProfile, "default"))
 	fallbackProfile := normalizeAIProfile(AIProfile{
+		AIModelAdapters:  config.AiModelAdapters,
 		AIBaseURL:        firstNonBlank(os.Getenv("AI_BASEURL"), config.AiBaseUrl),
 		AIModel:          firstNonBlank(os.Getenv("AI_MODEL"), config.AiModel),
 		AIKey:            firstNonBlank(os.Getenv("AI_KEY"), config.AiKEY),
@@ -254,6 +261,7 @@ func loadActiveAIProfileIntoConfig() error {
 	config.AiRateLimit = profile.AIRateLimit
 	config.AiMaxConcurrency = profile.AIMaxConcurrency
 	config.AiTopP = profile.AITopP
+	config.AiModelAdapters = profile.AIModelAdapters
 	return nil
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"project-yume/internal/config"
 	"project-yume/internal/connect"
+	"project-yume/internal/llm"
 	"project-yume/internal/model"
 	"project-yume/internal/utils"
 
@@ -34,7 +35,7 @@ func EnrichMessageParts(conn *websocket.Conn, parts []model.MessagePart) []model
 		}
 
 		cfg := config.GetConfig()
-		if cfg.EnableImageOCRFallback && !cfg.EnableVisionInput {
+		if cfg.EnableImageOCRFallback && !llm.SupportsImageInput(cfg.AiReplyModel) {
 			if ocrText, err := ocrOneBotImage(conn, enriched); err == nil && strings.TrimSpace(ocrText) != "" {
 				enriched.OCRText = ocrText
 			} else if err != nil {

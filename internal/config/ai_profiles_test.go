@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"project-yume/internal/modeladapter"
 )
 
 func TestAIProfileSetRoundTripAndActiveSelection(t *testing.T) {
@@ -61,5 +63,37 @@ func TestReloadRuntimeConfigRollsBackWhenAIProfileLoadFails(t *testing.T) {
 	}
 	if cfg.Hostadd != previousHost || cfg.AiProfile != previousProfile {
 		t.Fatalf("config changed after failed reload: host=%q profile=%q", cfg.Hostadd, cfg.AiProfile)
+	}
+}
+
+func TestAIProfilePreservesAndValidatesModelAdapterOverrides(t *testing.T) {
+	enabled := true
+	profile := AIProfile{AIBaseURL: "https://example.test/v1", AIModel: "gateway-alias", AIModelAdapters: []modeladapter.Rule{{Model: "gateway-*", Adapter: "deepseek", ImageInput: &enabled}}}
+	path := filepath.Join(t.TempDir(), "profiles.json")
+	if err := SaveAIProfileSet(path, AIProfileSet{Active: "default", Profiles: map[string]AIProfile{"default": profile}}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadAIProfileSet(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, restored, err := ActiveAIProfile(loaded)
+	if err != nil || len(restored.AIModelAdapters) != 1 || restored.AIModelAdapters[0].ImageInput == nil || !*restored.AIModelAdapters[0].ImageInput {
+		t.Fatalf("model override lost during profile round trip: %+v %v", restored, err)
+	}
+	restored.AIModelAdapters[0].Adapter = "unknown"
+	if err := ValidateAIProfile(restored); err == nil {
+		t.Fatal("unsupported model adapter accepted")
+	}
+	before := cloneConfig(GetConfig())
+	after := cloneConfig(before)
+	after.AiModelAdapters = profile.AIModelAdapters
+	if !containsScope(changedScopes(before, after), ScopeModel) {
+		t.Fatal("changing model adapters did not trigger model reload")
+	}
+	copy := cloneConfig(after)
+	*copy.AiModelAdapters[0].ImageInput = false
+	if !*after.AiModelAdapters[0].ImageInput {
+		t.Fatal("configuration snapshots share mutable adapter overrides")
 	}
 }

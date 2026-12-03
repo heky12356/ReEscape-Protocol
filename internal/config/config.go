@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"project-yume/internal/character"
+	"project-yume/internal/modeladapter"
 	"project-yume/internal/utils"
 
 	"github.com/joho/godotenv"
@@ -37,6 +38,7 @@ type Config struct {
 	AiPlannerModel                    string
 	AiProfile                         string
 	AiConfigFile                      string
+	AiModelAdapters                   []modeladapter.Rule
 	EnvFile                           string
 	Character                         string
 	AllowCharacterIdentityExplanation bool
@@ -101,7 +103,7 @@ type Config struct {
 	EnableTimeContext            bool // 启用动态时间上下文
 	TimeContextTimezone          string
 	TimeContextFormat            string
-	EnableVisionInput            bool   // 启用 OpenAI-compatible 视觉输入
+	EnableVisionInput            bool   // 未匹配模型的兼容视觉开关；已知型号由适配层自动判断
 	VisionImageDetail            string // high/low/auto
 	EnableImageOCRFallback       bool   // 文本模型场景下启用图片 OCR 补充
 	EnableImageAssetReply        bool   // 启用图片素材回复

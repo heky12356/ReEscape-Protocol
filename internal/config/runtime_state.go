@@ -13,6 +13,13 @@ func cloneConfig(source *Config) *Config {
 		return &Config{Version: 1, UpdatedAt: time.Now()}
 	}
 	copy := *source
+	copy.AiModelAdapters = append(source.AiModelAdapters[:0:0], source.AiModelAdapters...)
+	for i, rule := range copy.AiModelAdapters {
+		if rule.ImageInput != nil {
+			value := *rule.ImageInput
+			copy.AiModelAdapters[i].ImageInput = &value
+		}
+	}
 	copy.GroupChat.Groups = append([]GroupPolicy(nil), source.GroupChat.Groups...)
 	copy.GroupChat.ExcludedUsers = append([]int64(nil), source.GroupChat.ExcludedUsers...)
 	copy.GroupChat.PersonalityFields = append([]string(nil), source.GroupChat.PersonalityFields...)
@@ -91,7 +98,8 @@ func validateConfig(cfg *Config) error {
 		return err
 	}
 	return ValidateAIProfile(AIProfile{
-		AIBaseURL: cfg.AiBaseUrl, AIModel: cfg.AiModel, AIKey: cfg.AiKEY,
+		AIModelAdapters: cfg.AiModelAdapters,
+		AIBaseURL:       cfg.AiBaseUrl, AIModel: cfg.AiModel, AIKey: cfg.AiKEY,
 		AITemperature: cfg.AiTemperature, AIMaxTokens: cfg.AiMaxTokens,
 		AITimeout: cfg.AiTimeout, AIRetryCount: cfg.AiRetryCount,
 		AIRateLimit: cfg.AiRateLimit, AIMaxConcurrency: cfg.AiMaxConcurrency, AITopP: cfg.AiTopP,
@@ -110,6 +118,9 @@ func changedScopes(before, after *Config) []ConfigScope {
 		result = append(result, ScopeBot)
 	}
 	if !reflect.DeepEqual([]any{before.AiKEY, before.AiBaseUrl, before.AiModel, before.AiReplyModel, before.AiMemoryModel, before.AiPlannerModel, before.AiProfile, before.AiConfigFile, before.AiTemperature, before.AiMaxTokens, before.AiTimeout, before.AiRetryCount, before.AiRateLimit, before.AiMaxConcurrency, before.AiTopP, before.EnableWebTools, before.WebSearchProvider, before.WebSearchEndpoint, before.WebSearchAPIKey}, []any{after.AiKEY, after.AiBaseUrl, after.AiModel, after.AiReplyModel, after.AiMemoryModel, after.AiPlannerModel, after.AiProfile, after.AiConfigFile, after.AiTemperature, after.AiMaxTokens, after.AiTimeout, after.AiRetryCount, after.AiRateLimit, after.AiMaxConcurrency, after.AiTopP, after.EnableWebTools, after.WebSearchProvider, after.WebSearchEndpoint, after.WebSearchAPIKey}) {
+		result = append(result, ScopeModel)
+	}
+	if !reflect.DeepEqual(before.AiModelAdapters, after.AiModelAdapters) && !containsScope(result, ScopeModel) {
 		result = append(result, ScopeModel)
 	}
 	if !reflect.DeepEqual([]any{before.EnableSkills, before.SkillDirs, before.SkillAutoHintLimit, before.SkillCandidateMinScore, before.SkillAutoLoadMinScore, before.SkillAutoLoadMinConfidence, before.SkillMaxAutoLoaded, before.SkillForceReadOnCandidate, before.SkillResourceMaxBytes, before.SkillAllowScripts, before.SkillLoadSystem}, []any{after.EnableSkills, after.SkillDirs, after.SkillAutoHintLimit, after.SkillCandidateMinScore, after.SkillAutoLoadMinScore, after.SkillAutoLoadMinConfidence, after.SkillMaxAutoLoaded, after.SkillForceReadOnCandidate, after.SkillResourceMaxBytes, after.SkillAllowScripts, after.SkillLoadSystem}) {

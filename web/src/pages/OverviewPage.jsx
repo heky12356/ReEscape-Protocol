@@ -66,9 +66,7 @@ export function OverviewPage({ panel }) {
             <KV
               label="Vision path"
               value={
-                panel.config.enableVisionInput
-                  ? `${panel.config.visionImageDetail || "auto"} / OCR ${panel.config.enableImageOCRFallback ? "on" : "off"}`
-                  : `disabled / OCR ${panel.config.enableImageOCRFallback ? "on" : "off"}`
+                `按模型匹配 / ${panel.config.visionImageDetail || "auto"} / OCR ${panel.config.enableImageOCRFallback ? "on" : "off"}`
               }
             />
             <KV label="Max tokens" value={String(panel.config.aiMaxTokens || 0)} />

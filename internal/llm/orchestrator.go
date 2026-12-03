@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"project-yume/internal/config"
+	"project-yume/internal/modeladapter"
 	"project-yume/internal/utils"
 
 	openai "github.com/sashabaranov/go-openai"
@@ -89,6 +90,11 @@ func (o *Orchestrator) Complete(ctx context.Context, task Task, request openai.C
 		request.TopP = config.GetConfig().AiTopP
 	}
 	request.Stream = false
+	prepared, err := modeladapter.PrepareContext(ctx, request, modelInputOptions())
+	if err != nil {
+		return Result{Task: task, Model: request.Model, RequestID: requestID}, fmt.Errorf("prepare model request: %w", err)
+	}
+	request = prepared
 	for _, provider := range o.providers {
 		finish, auditErr := beginAudit(ctx, requestID, task, provider.Name(), request)
 		if auditErr != nil {
@@ -108,7 +114,7 @@ func (o *Orchestrator) Complete(ctx context.Context, task Task, request openai.C
 		}
 		return Result{Response: response, Task: task, Provider: provider.Name(), Model: model, RequestID: requestID}, nil
 	}
-	err := fmt.Errorf("no LLM provider available for task %s", task)
+	err = fmt.Errorf("no LLM provider available for task %s", task)
 	snapshot := NewFailureSnapshot(task, "", request.Model, requestID, request, err)
 	return Result{Task: task, Model: request.Model, RequestID: requestID, Failure: &snapshot}, err
 }

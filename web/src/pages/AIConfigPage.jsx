@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { GroupSettings } from "../components/GroupSettings";
+import { ModelAdapterRules } from "../components/ModelAdapterRules";
 import { Panel } from "../components/common/Panel";
 import { InputField, SelectField } from "../components/common/FormField";
 
@@ -160,10 +161,10 @@ export function AIConfigPage({ panel }) {
         <div className="split-layout">
           <div className="form-grid">
             <SelectField
-              label="Enable vision input"
+              label="未匹配模型的视觉输入"
               value={String(cfg.enableVisionInput)}
               options={BOOLEAN_OPTIONS}
-              hint="仅对支持 OpenAI-compatible image_url 输入的模型开启。"
+              hint="兼容开关，仅作用于未识别的模型。DeepSeek 自动判断，下面的模型规则优先。"
               onChange={(v) => updateField(panel, "enableVisionInput", v === "true")}
             />
             <SelectField
@@ -207,13 +208,21 @@ export function AIConfigPage({ panel }) {
               视觉输入和素材图回复是两条独立链路，不要把“能看图”和“能发图”混为一谈。
             </div>
             <p className="insight-copy">
-              前者依赖 provider 是否支持 image_url 输入；后者只依赖 OneBot 发图能力和你的素材索引。
+              图片输入会按本次实际调用的模型自动适配；也可以按型号或系列覆盖。素材图回复依赖 OneBot 发图能力和素材索引。
             </p>
             <div className="insight-meta mono">
-              {panel.digest.imageAssetCount || 0} assets · {cfg.enableVisionInput ? "vision on" : "vision off"}
+              {panel.digest.imageAssetCount || 0} assets · 按模型匹配视觉能力
             </div>
           </div>
         </div>
+      </Panel>
+
+      <Panel
+        eyebrow="Model adapters"
+        title="模型适配规则"
+        subtitle="规则随当前 AI profile 保存；留空使用自动识别。当前支持 Chat Completions 的 URL 和 Base64 图片输入。"
+      >
+        <ModelAdapterRules rules={cfg.aiModelAdapters} onChange={(rules) => updateField(panel, "aiModelAdapters", rules)} />
       </Panel>
 
       <Panel

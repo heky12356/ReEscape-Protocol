@@ -23,6 +23,7 @@ import (
 	"project-yume/internal/domain/affection"
 	"project-yume/internal/eventlog"
 	"project-yume/internal/metrics"
+	"project-yume/internal/modeladapter"
 	"project-yume/internal/storage"
 	"project-yume/internal/tools"
 	"project-yume/internal/tools/catalog"
@@ -39,6 +40,7 @@ const (
 )
 
 type configResponse struct {
+	AIModelAdapters                   []modeladapter.Rule  `json:"aiModelAdapters"`
 	ConfigVersion                     uint64               `json:"configVersion"`
 	ConfigUpdatedAt                   time.Time            `json:"configUpdatedAt"`
 	ConfigReloadScopes                []config.ConfigScope `json:"configReloadScopes"`
@@ -103,59 +105,61 @@ type PromptPreview struct {
 }
 
 type aiProfileResponse struct {
-	Name             string  `json:"name"`
-	AIBaseURL        string  `json:"aiBaseUrl"`
-	AIModel          string  `json:"aiModel"`
-	AIKeyMasked      string  `json:"aiKeyMasked"`
-	AIKeySet         bool    `json:"aiKeySet"`
-	AITemperature    float32 `json:"aiTemperature"`
-	AIMaxTokens      int     `json:"aiMaxTokens"`
-	AITimeout        int     `json:"aiTimeout"`
-	AIRetryCount     int     `json:"aiRetryCount"`
-	AIRateLimit      int     `json:"aiRateLimit"`
-	AIMaxConcurrency int     `json:"aiMaxConcurrency"`
-	AITopP           float32 `json:"aiTopP"`
+	AIModelAdapters  []modeladapter.Rule `json:"aiModelAdapters"`
+	Name             string              `json:"name"`
+	AIBaseURL        string              `json:"aiBaseUrl"`
+	AIModel          string              `json:"aiModel"`
+	AIKeyMasked      string              `json:"aiKeyMasked"`
+	AIKeySet         bool                `json:"aiKeySet"`
+	AITemperature    float32             `json:"aiTemperature"`
+	AIMaxTokens      int                 `json:"aiMaxTokens"`
+	AITimeout        int                 `json:"aiTimeout"`
+	AIRetryCount     int                 `json:"aiRetryCount"`
+	AIRateLimit      int                 `json:"aiRateLimit"`
+	AIMaxConcurrency int                 `json:"aiMaxConcurrency"`
+	AITopP           float32             `json:"aiTopP"`
 }
 
 type updateConfigRequest struct {
-	AIBaseURL                         string  `json:"aiBaseUrl"`
-	AIModel                           string  `json:"aiModel"`
-	AIProfile                         string  `json:"aiProfile"`
-	AITemperature                     float32 `json:"aiTemperature"`
-	AIMaxTokens                       int     `json:"aiMaxTokens"`
-	AITimeout                         int     `json:"aiTimeout"`
-	AIRetryCount                      int     `json:"aiRetryCount"`
-	AIRateLimit                       int     `json:"aiRateLimit"`
-	AIMaxConcurrency                  int     `json:"aiMaxConcurrency"`
-	AITopP                            float32 `json:"aiTopP"`
-	AIPromptRaw                       string  `json:"aiPromptRaw"`
-	AllowCharacterIdentityExplanation bool    `json:"allowCharacterIdentityExplanation"`
-	EnableTimeContext                 bool    `json:"enableTimeContext"`
-	TimeContextTimezone               string  `json:"timeContextTimezone"`
-	TimeContextFormat                 string  `json:"timeContextFormat"`
-	EnableVisionInput                 bool    `json:"enableVisionInput"`
-	VisionImageDetail                 string  `json:"visionImageDetail"`
-	EnableImageOCRFallback            bool    `json:"enableImageOCRFallback"`
-	EnableImageAssetReply             bool    `json:"enableImageAssetReply"`
-	ImageAssetDir                     string  `json:"imageAssetDir"`
-	ImageAssetIndexFile               string  `json:"imageAssetIndexFile"`
-	Character                         string  `json:"character"`
-	AIKey                             string  `json:"aiKey"`
-	EnableReactAgent                  bool    `json:"enableReactAgent"`
-	ReactMaxSteps                     int     `json:"reactMaxSteps"`
-	ReactToolTimeoutMs                int     `json:"reactToolTimeoutMs"`
-	ReactAllowWriteTools              bool    `json:"reactAllowWriteTools"`
-	ReactTraceMode                    string  `json:"reactTraceMode"`
-	ReactTotalTimeoutMs               int     `json:"reactTotalTimeoutMs"`
-	EnableWebTools                    bool    `json:"enableWebTools"`
-	WebSearchProvider                 string  `json:"webSearchProvider"`
-	WebSearchEndpoint                 string  `json:"webSearchEndpoint"`
-	WebSearchAPIKey                   string  `json:"webSearchApiKey"`
-	WebSearchMaxResults               int     `json:"webSearchMaxResults"`
-	WebToolTimeoutMs                  int     `json:"webToolTimeoutMs"`
-	WebFetchMaxBytes                  int     `json:"webFetchMaxBytes"`
-	WebFetchMaxChars                  int     `json:"webFetchMaxChars"`
-	WebFetchUserAgent                 string  `json:"webFetchUserAgent"`
+	AIModelAdapters                   []modeladapter.Rule `json:"aiModelAdapters"`
+	AIBaseURL                         string              `json:"aiBaseUrl"`
+	AIModel                           string              `json:"aiModel"`
+	AIProfile                         string              `json:"aiProfile"`
+	AITemperature                     float32             `json:"aiTemperature"`
+	AIMaxTokens                       int                 `json:"aiMaxTokens"`
+	AITimeout                         int                 `json:"aiTimeout"`
+	AIRetryCount                      int                 `json:"aiRetryCount"`
+	AIRateLimit                       int                 `json:"aiRateLimit"`
+	AIMaxConcurrency                  int                 `json:"aiMaxConcurrency"`
+	AITopP                            float32             `json:"aiTopP"`
+	AIPromptRaw                       string              `json:"aiPromptRaw"`
+	AllowCharacterIdentityExplanation bool                `json:"allowCharacterIdentityExplanation"`
+	EnableTimeContext                 bool                `json:"enableTimeContext"`
+	TimeContextTimezone               string              `json:"timeContextTimezone"`
+	TimeContextFormat                 string              `json:"timeContextFormat"`
+	EnableVisionInput                 bool                `json:"enableVisionInput"`
+	VisionImageDetail                 string              `json:"visionImageDetail"`
+	EnableImageOCRFallback            bool                `json:"enableImageOCRFallback"`
+	EnableImageAssetReply             bool                `json:"enableImageAssetReply"`
+	ImageAssetDir                     string              `json:"imageAssetDir"`
+	ImageAssetIndexFile               string              `json:"imageAssetIndexFile"`
+	Character                         string              `json:"character"`
+	AIKey                             string              `json:"aiKey"`
+	EnableReactAgent                  bool                `json:"enableReactAgent"`
+	ReactMaxSteps                     int                 `json:"reactMaxSteps"`
+	ReactToolTimeoutMs                int                 `json:"reactToolTimeoutMs"`
+	ReactAllowWriteTools              bool                `json:"reactAllowWriteTools"`
+	ReactTraceMode                    string              `json:"reactTraceMode"`
+	ReactTotalTimeoutMs               int                 `json:"reactTotalTimeoutMs"`
+	EnableWebTools                    bool                `json:"enableWebTools"`
+	WebSearchProvider                 string              `json:"webSearchProvider"`
+	WebSearchEndpoint                 string              `json:"webSearchEndpoint"`
+	WebSearchAPIKey                   string              `json:"webSearchApiKey"`
+	WebSearchMaxResults               int                 `json:"webSearchMaxResults"`
+	WebToolTimeoutMs                  int                 `json:"webToolTimeoutMs"`
+	WebFetchMaxBytes                  int                 `json:"webFetchMaxBytes"`
+	WebFetchMaxChars                  int                 `json:"webFetchMaxChars"`
+	WebFetchUserAgent                 string              `json:"webFetchUserAgent"`
 }
 
 type imageAssetsResponse struct {
@@ -701,6 +705,7 @@ func (s *server) handlePutConfig(c *gin.Context) {
 	}
 
 	targetProfile := config.AIProfile{
+		AIModelAdapters:  req.AIModelAdapters,
 		AIBaseURL:        req.AIBaseURL,
 		AIModel:          req.AIModel,
 		AIKey:            aiKey,
@@ -711,6 +716,9 @@ func (s *server) handlePutConfig(c *gin.Context) {
 		AIRateLimit:      req.AIRateLimit,
 		AIMaxConcurrency: req.AIMaxConcurrency,
 		AITopP:           req.AITopP,
+	}
+	if req.AIModelAdapters == nil && exists {
+		targetProfile.AIModelAdapters = existingProfile.AIModelAdapters
 	}
 	if err := config.ValidateAIProfile(targetProfile); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -800,6 +808,7 @@ func (s *server) handleGetAIProfile(c *gin.Context) {
 		config.GetAIConfigFilePath(),
 		cfg.AiProfile,
 		config.AIProfile{
+			AIModelAdapters:  cfg.AiModelAdapters,
 			AIBaseURL:        cfg.AiBaseUrl,
 			AIModel:          cfg.AiModel,
 			AIKey:            cfg.AiKEY,
@@ -824,6 +833,7 @@ func (s *server) handleGetAIProfile(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, aiProfileResponse{
+		AIModelAdapters:  profile.AIModelAdapters,
 		Name:             name,
 		AIBaseURL:        profile.AIBaseURL,
 		AIModel:          profile.AIModel,
@@ -1183,6 +1193,7 @@ func (s *server) buildConfigResponse() (configResponse, error) {
 		config.GetAIConfigFilePath(),
 		cfg.AiProfile,
 		config.AIProfile{
+			AIModelAdapters:  cfg.AiModelAdapters,
 			AIBaseURL:        cfg.AiBaseUrl,
 			AIModel:          cfg.AiModel,
 			AIKey:            cfg.AiKEY,
@@ -1211,6 +1222,7 @@ func (s *server) buildConfigResponse() (configResponse, error) {
 	}
 
 	return configResponse{
+		AIModelAdapters:                   cfg.AiModelAdapters,
 		ConfigVersion:                     cfg.Version,
 		ConfigUpdatedAt:                   cfg.UpdatedAt,
 		ConfigReloadScopes:                append([]config.ConfigScope(nil), cfg.LastReloadScopes...),

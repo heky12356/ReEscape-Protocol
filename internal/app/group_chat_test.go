@@ -172,6 +172,14 @@ func TestFailedAddressedGroupReplyBacksOffAndAllowsNewMention(t *testing.T) {
 	}
 }
 
+func TestGroupHistoryPreservesImagesAndMemberMetadata(t *testing.T) {
+	event := storage.GroupEvent{GroupID: 551103, UserID: 17, Role: "user", Text: "看看图片", Parts: []model.MessagePart{{Type: "image", URL: "https://example.test/group.png"}}}
+	message := groupEventMessage(event)
+	if message.Role != "user" || len(message.MultiContent) != 2 || message.MultiContent[0].Text != groupEventText(event) || message.MultiContent[1].ImageURL.URL != "https://example.test/group.png" {
+		t.Fatalf("group image or attribution was lost: %+v", message)
+	}
+}
+
 func TestAutonomousCooldownKeepsMessagesPending(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.GetConfig()

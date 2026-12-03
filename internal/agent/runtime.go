@@ -9,6 +9,7 @@ import (
 	"project-yume/internal/config"
 	"project-yume/internal/eventlog"
 	"project-yume/internal/llm"
+	"project-yume/internal/llmcontent"
 	"project-yume/internal/service"
 	"project-yume/internal/state"
 	"project-yume/internal/tools"
@@ -403,49 +404,11 @@ func buildUserMessageSection(message string) string {
 }
 
 func buildCurrentTurnMultiContent(turn *TurnContext, text string) []openai.ChatMessagePart {
-	cfg := config.GetConfig()
-	if turn == nil || cfg == nil || !cfg.EnableVisionInput {
+	if turn == nil {
 		return nil
 	}
-
-	parts := make([]openai.ChatMessagePart, 0, len(turn.Parts())+1)
-	if strings.TrimSpace(text) != "" {
-		parts = append(parts, openai.ChatMessagePart{
-			Type: openai.ChatMessagePartTypeText,
-			Text: text,
-		})
-	}
-
-	detail := normalizeRuntimeVisionImageDetail(cfg.VisionImageDetail)
-	hasImage := false
-	for _, part := range turn.Parts() {
-		if part.Type != "image" || strings.TrimSpace(part.URL) == "" {
-			continue
-		}
-		hasImage = true
-		parts = append(parts, openai.ChatMessagePart{
-			Type: openai.ChatMessagePartTypeImageURL,
-			ImageURL: &openai.ChatMessageImageURL{
-				URL:    strings.TrimSpace(part.URL),
-				Detail: detail,
-			},
-		})
-	}
-	if !hasImage {
-		return nil
-	}
-	return parts
-}
-
-func normalizeRuntimeVisionImageDetail(raw string) openai.ImageURLDetail {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case string(openai.ImageURLDetailHigh):
-		return openai.ImageURLDetailHigh
-	case string(openai.ImageURLDetailLow):
-		return openai.ImageURLDetailLow
-	default:
-		return openai.ImageURLDetailAuto
-	}
+	message, _ := llmcontent.UserMessage(text, turn.Parts())
+	return message.MultiContent
 }
 
 func (r *Runtime) availableToolNames(turns ...*TurnContext) []string {
@@ -594,8 +557,8 @@ func multiContentMatchesTurn(parts []openai.ChatMessagePart, turn *TurnContext) 
 
 	expectedImageURLs := make([]string, 0, len(turn.Parts()))
 	for _, part := range turn.Parts() {
-		if part.Type == "image" && strings.TrimSpace(part.URL) != "" {
-			expectedImageURLs = append(expectedImageURLs, strings.TrimSpace(part.URL))
+		if source := llmcontent.ImageSource(part); source != "" {
+			expectedImageURLs = append(expectedImageURLs, source)
 		}
 	}
 	if len(imageURLs) != len(expectedImageURLs) {

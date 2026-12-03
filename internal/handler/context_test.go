@@ -10,7 +10,8 @@ import (
 func TestBuildConversationUserMessageIncludesVisionParts(t *testing.T) {
 	cfg := config.GetConfig()
 	previous := cfg.EnableVisionInput
-	cfg.EnableVisionInput = true
+	// History must preserve image references before a model is selected.
+	cfg.EnableVisionInput = false
 	defer func() { cfg.EnableVisionInput = previous }()
 
 	message, ok := BuildConversationUserMessage(MessageContext{

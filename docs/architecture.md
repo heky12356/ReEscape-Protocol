@@ -18,6 +18,7 @@ OneBot event
 - `internal/connect`：OneBot WebSocket/API 连接与发送
 - `internal/inbound`：消息聚合、去重、过滤和标准化
 - `internal/agent`：ReAct 循环、上下文、预算、trace 和结果归一
+- `internal/llmcontent`：统一文字和图片引用；`internal/modeladapter`：按实际模型和覆盖规则构造请求，在 `internal/llm` 的请求审计与 provider 调用之前执行。
 - `internal/tools`：工具注册、schema、执行和权限策略
 - `internal/state`、`internal/memory`：会话状态、对话历史和长期记忆
 - `internal/config`：环境变量、AI profile、角色和 prompt 组合

@@ -7,6 +7,7 @@ const defaultConfig = {
   aiModel: "",
   aiProfile: "default",
   aiProfiles: [],
+  aiModelAdapters: [],
   aiConfigFile: "",
   aiTemperature: 1,
   aiMaxTokens: 2000,
@@ -218,6 +219,7 @@ export function useAdminPanel() {
         aiProfile: data.name || target,
         aiBaseUrl: data.aiBaseUrl || "",
         aiModel: data.aiModel || "",
+        aiModelAdapters: Array.isArray(data.aiModelAdapters) ? data.aiModelAdapters : [],
         aiTemperature: data.aiTemperature ?? prev.aiTemperature,
         aiMaxTokens: data.aiMaxTokens ?? prev.aiMaxTokens,
         aiTimeout: data.aiTimeout ?? prev.aiTimeout,
@@ -569,6 +571,7 @@ function buildConfigPayload(config) {
   return {
     aiBaseUrl: String(config.aiBaseUrl || "").trim(),
     aiModel: String(config.aiModel || "").trim(),
+    aiModelAdapters: Array.isArray(config.aiModelAdapters) ? config.aiModelAdapters : [],
     aiProfile: String(config.aiProfile || "").trim(),
     aiTemperature: Number(config.aiTemperature),
     aiMaxTokens: Number(config.aiMaxTokens),

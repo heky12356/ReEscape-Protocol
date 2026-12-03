@@ -21,6 +21,8 @@
 
 `CHARACTER` 选择 `config/character/<name>.json`。角色文件负责身份、语气、边界和示例回复，不承担工具权限策略。
 
+图片输入按实际调用的模型自动匹配，首先支持 DeepSeek。profile 的 `aiModelAdapters` 可按完整型号或通配模式覆盖适配器与图片开关；`ENABLE_VISION_INPUT` 仅作为未识别型号的兼容默认值。控制台“模型适配规则”可保存并热重载，具体示例与优先级见 [模型与图片适配](model-adapters.md)。
+
 ## ReAct Agent
 
 ```env

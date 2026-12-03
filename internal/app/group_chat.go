@@ -14,6 +14,7 @@ import (
 	"project-yume/internal/config"
 	"project-yume/internal/eventlog"
 	"project-yume/internal/llm"
+	"project-yume/internal/llmcontent"
 	"project-yume/internal/memory"
 	"project-yume/internal/model"
 	"project-yume/internal/service"
@@ -82,12 +83,20 @@ func NewGroupChatManager(p *storage.Persistence, r *agent.RuntimeHandle, events 
 }
 
 func groupEventMessage(e storage.GroupEvent) openai.ChatCompletionMessage {
-	e.RawEvent = nil // The original protocol payload remains in SQLite, outside prompts.
 	if e.Role == "assistant" {
 		return openai.ChatCompletionMessage{Role: "assistant", Content: e.Text}
 	}
+	message, _ := llmcontent.UserMessage(groupEventText(e), e.Parts)
+	return message
+}
+
+func groupEventText(e storage.GroupEvent) string {
+	if e.Role == "assistant" {
+		return e.Text
+	}
+	e.RawEvent = nil // The original protocol payload remains in SQLite, outside prompts.
 	data, _ := json.Marshal(e)
-	return openai.ChatCompletionMessage{Role: "user", Content: "【群消息：原始观察资料】\n" + string(data)}
+	return "【群消息：原始观察资料】\n" + string(data)
 }
 
 func (g *GroupChatManager) hydrateLocked(ctx context.Context, id int64) error {
@@ -262,7 +271,7 @@ func (g *GroupChatManager) processInteraction(ctx context.Context, conn *websock
 	runtime := g.runtime.Get()
 	if runtime != nil {
 		last := events[len(events)-1]
-		turn := agent.NewTurnContext(agent.TurnInput{SessionID: sid, TurnID: fmt.Sprintf("group-context:%d", last.Sequence), UserID: last.UserID, GroupID: id, ChatType: 0, Message: groupEventMessage(last).Content, HistorySnapshot: history})
+		turn := agent.NewTurnContext(agent.TurnInput{SessionID: sid, TurnID: fmt.Sprintf("group-context:%d", last.Sequence), UserID: last.UserID, GroupID: id, ChatType: 0, Message: groupEventText(last), Parts: last.Parts, HistorySnapshot: history})
 		if err := runtime.CompactObservedContext(ctx, turn); err != nil {
 			return errors.Join(decisionErr, err)
 		}
@@ -442,7 +451,8 @@ func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id i
 		UserID:                     target.UserID,
 		GroupID:                    id,
 		ChatType:                   0,
-		Message:                    groupEventMessage(target).Content,
+		Message:                    groupEventText(target),
+		Parts:                      target.Parts,
 		ReferenceTime:              time.Now(),
 		PreviousUserMessageAt:      previousUser,
 		PreviousAssistantMessageAt: previousAssistant,

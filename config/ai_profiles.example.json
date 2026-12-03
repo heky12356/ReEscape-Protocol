@@ -4,6 +4,7 @@
     "default": {
       "aiBaseUrl": "https://api.openai.com/v1",
       "aiModel": "gpt-4o-mini",
+      "aiModelAdapters": [],
       "aiKey": "your_api_key",
       "aiTemperature": 1,
       "aiMaxTokens": 2000,

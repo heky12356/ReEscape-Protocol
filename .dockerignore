@@ -1,0 +1,33 @@
+# Opening a parent directory also opens its children, so exclude its contents
+# again before allowing individual sources. Never send private config or data.
+**
+!go.mod
+!go.sum
+!cmd/
+cmd/**
+!cmd/**/*.go
+!internal/
+internal/**
+!internal/**/*.go
+!internal/storage/migrations/
+!internal/storage/migrations/*.sql
+!web/
+web/**
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/vite.config.js
+!web/tailwind.config.js
+!web/postcss.config.js
+!web/src/
+!web/src/**
+!web/public/
+!web/public/**
+!config/
+config/**
+!config/ai_profiles.example.json
+!deploy/
+deploy/**
+!deploy/defaults/
+!deploy/defaults/**
+!deploy/docker-entrypoint.sh

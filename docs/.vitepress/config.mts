@@ -18,6 +18,7 @@ export default defineConfig({
           text: '使用文档',
           items: [
             { text: '快速开始', link: '/quickstart' },
+            { text: 'Docker 与 Compose 部署', link: '/docker' },
             { text: '配置参考', link: '/configuration' },
             { text: '运维与数据查询', link: '/operations' },
             { text: '事件实时诊断', link: '/operations#事件实时诊断' },

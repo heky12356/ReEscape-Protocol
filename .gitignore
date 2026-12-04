@@ -22,6 +22,8 @@ data
 main.exe
 .gocache
 assets/images
+deploy/config/
+deploy/data/
 
 # Node/VitePress dependencies and generated output
 node_modules

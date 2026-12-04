@@ -9,6 +9,15 @@ permissions:
   contents: read
 
 jobs:
+  docker:
+    name: Container build and smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+      - run: docker build -t reescape-protocol:ci .
+      - run: sh deploy/smoke-test.sh reescape-protocol:ci
+
   go:
     name: Go checks
     runs-on: ubuntu-latest

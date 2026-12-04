@@ -6,6 +6,8 @@ ReEscape Protocol 是一个基于 OneBot WebSocket 的聊天机器人运行时�
 
 ## 系统概览
 
+Docker / Compose 部署见 [容器部署指南](docs/docker.md)，包含首次初始化、持久化目录、OneBot 网络连接及备份恢复。
+
 - `cmd/bot`：程序入口，只负责启动主进程。
 - `internal/app`：应用装配层，负责连接配置、存储、入站管线、Agent、调度器和管理后台。
 - `internal/connect`：OneBot WebSocket/API 连接和消息发送。

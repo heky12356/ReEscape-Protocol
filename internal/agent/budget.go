@@ -20,7 +20,7 @@ func BudgetFromConfig() Budget {
 
 	totalTimeout := time.Duration(cfg.ReactTotalTimeoutMs) * time.Millisecond
 	if totalTimeout <= 0 {
-		totalTimeout = 30 * time.Second
+		totalTimeout = 10 * time.Minute
 	}
 
 	return Budget{

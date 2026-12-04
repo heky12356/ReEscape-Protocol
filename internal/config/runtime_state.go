@@ -60,6 +60,9 @@ func validateConfig(cfg *Config) error {
 	if err := ValidateGroupChatConfig(cfg.GroupChat); err != nil {
 		return err
 	}
+	if cfg.GroupDecisionTimeoutMs <= 0 {
+		return fmt.Errorf("group decision timeout must be > 0")
+	}
 	if cfg.BaseInterval <= 0 {
 		return fmt.Errorf("base interval must be > 0")
 	}
@@ -111,7 +114,7 @@ func changedScopes(before, after *Config) []ConfigScope {
 		return []ConfigScope{ScopeBot, ScopeModel, ScopeSkill, ScopeLogging, ScopeRuntime, ScopeStorage}
 	}
 	result := make([]ConfigScope, 0, 6)
-	groupChanged := !reflect.DeepEqual(before.GroupChat, after.GroupChat)
+	groupChanged := !reflect.DeepEqual(before.GroupChat, after.GroupChat) || before.GroupDecisionTimeoutMs != after.GroupDecisionTimeoutMs
 	contextChanged := !reflect.DeepEqual([]any{before.ContextWindowTokens, before.ContextCompactRatio, before.ContextSummaryTokens, before.EnableLongTermMemory, before.EnableStyleLearning}, []any{after.ContextWindowTokens, after.ContextCompactRatio, after.ContextSummaryTokens, after.EnableLongTermMemory, after.EnableStyleLearning})
 	contextChanged = contextChanged || !reflect.DeepEqual([]any{before.EnableStyleObservation, before.StyleMinObservations, before.StyleAnalysisTimeoutSeconds}, []any{after.EnableStyleObservation, after.StyleMinObservations, after.StyleAnalysisTimeoutSeconds})
 	if before.OneBotWSURL != after.OneBotWSURL || !reflect.DeepEqual([]any{before.Hostadd, before.WsPort, before.HttpPort, before.TargetId, before.Token, before.AdminListenHost, before.AdminAPIKey, before.AdminCookieSecure, before.AdminCORSOrigins, before.OneBotDialTimeoutMs, before.OneBotReconnectInitialMs, before.OneBotReconnectMaxMs, before.OneBotHeartbeatIntervalMs, before.OneBotReadTimeoutMs, before.ShutdownTimeoutMs}, []any{after.Hostadd, after.WsPort, after.HttpPort, after.TargetId, after.Token, after.AdminListenHost, after.AdminAPIKey, after.AdminCookieSecure, after.AdminCORSOrigins, after.OneBotDialTimeoutMs, after.OneBotReconnectInitialMs, after.OneBotReconnectMaxMs, after.OneBotHeartbeatIntervalMs, after.OneBotReadTimeoutMs, after.ShutdownTimeoutMs}) {

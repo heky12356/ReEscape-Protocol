@@ -31,10 +31,15 @@ REACT_MAX_STEPS=4
 REACT_TOOL_TIMEOUT_MS=3000
 REACT_ALLOW_WRITE_TOOLS=false
 REACT_TRACE_MODE=basic
-REACT_TOTAL_TIMEOUT_MS=30000
+REACT_TOTAL_TIMEOUT_MS=600000
+GROUP_DECISION_TIMEOUT_MS=120000
 ```
 
 `REACT_ALLOW_WRITE_TOOLS=false` 时，记忆、好感和主动触达等写工具不会暴露给模型。开启前应先在测试会话中验证副作用。
+
+`REACT_TOTAL_TIMEOUT_MS` 默认 10 分钟，是整轮共享预算，包含上下文准备、多次模型请求、重试和工具执行。单次模型请求超时由当前 AI profile 的 `aiTimeout` 指定（秒）；已有 profile 会覆盖 `.env` 中的 `AI_TIMEOUT`。整轮预算应为多次调用留出余量，预算耗尽仍会取消当前请求。
+
+`GROUP_DECISION_TIMEOUT_MS` 默认 120 秒，控制群聊是否参与的判断流程。每次模型请求同时受 profile 的 `aiTimeout` 限制，以先到期的超时为准。这两个环境变量都支持通过管理后台重载配置；ReAct 新预算在重建 runtime 后用于后续轮次，进行中的轮次保留原预算。直接修改 `.env` 后重启生效。
 
 Skills 默认从 `./config/skills` 加载，可通过 `ENABLE_SKILLS`、`SKILL_DIRS` 和 `SKILL_RESOURCE_MAX_BYTES` 调整。
 

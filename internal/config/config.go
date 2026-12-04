@@ -119,6 +119,7 @@ type Config struct {
 	EnableLongTermMemory         bool // 自动提取明确的用户事实和偏好
 	EnableStyleLearning          bool // 持久表达学习与自动召回
 	GroupChat                    GroupChatConfig
+	GroupDecisionTimeoutMs       int  // 群聊参与判断超时（毫秒）
 	EnableStyleObservation       bool // 语义观察普通对话、教学和反馈
 	StyleMinObservations         int  // 候选晋升需要的独立回合数
 	StyleAnalysisTimeoutSeconds  int  // 表达观察的独立超时
@@ -316,7 +317,7 @@ func init() {
 	config.ReactToolTimeoutMs = getIntEnv("REACT_TOOL_TIMEOUT_MS", 3000)
 	config.ReactAllowWriteTools = getBoolEnv("REACT_ALLOW_WRITE_TOOLS", false)
 	config.ReactTraceMode = normalizeReactTraceMode(getStringEnv("REACT_TRACE_MODE", "basic"))
-	config.ReactTotalTimeoutMs = getIntEnv("REACT_TOTAL_TIMEOUT_MS", 30000)
+	config.ReactTotalTimeoutMs = getIntEnv("REACT_TOTAL_TIMEOUT_MS", 600000)
 	config.EnableWebTools = getBoolEnv("ENABLE_WEB_TOOLS", false)
 	config.WebSearchProvider = getStringEnv("WEB_SEARCH_PROVIDER", "searxng")
 	config.WebSearchEndpoint = getStringEnv("WEB_SEARCH_ENDPOINT", "")

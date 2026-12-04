@@ -360,7 +360,8 @@ func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orche
 	}
 
 	definition := openai.Tool{Type: openai.ToolTypeFunction, Function: &openai.FunctionDefinition{Name: "choose_group_participation", Description: "决定继续观察或参与当前群话题；参与时选择真实群消息 sequence。该工具不直接发言。", Parameters: json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["ignore","react","join","answer"]},"target_sequence":{"type":"integer"},"reply_to":{"type":"boolean"},"mention_target":{"type":"boolean"},"max_segments":{"type":"integer","minimum":0,"maximum":3},"confidence":{"type":"number","minimum":0,"maximum":1},"reason":{"type":"string"}},"required":["action","target_sequence","reply_to","mention_target","max_segments","reason"],"additionalProperties":false}`)}}
-	ctx, cancel := context.WithTimeout(llm.WithRequestScope(ctx, state.GroupSessionID(id), utils.NewRequestID("group-decision")), 15*time.Second)
+	timeout := time.Duration(config.GetConfig().GroupDecisionTimeoutMs) * time.Millisecond
+	ctx, cancel := context.WithTimeout(llm.WithRequestScope(ctx, state.GroupSessionID(id), utils.NewRequestID("group-decision")), timeout)
 	defer cancel()
 	request, err := groupParticipationRequest(id, bounded, definition)
 	if err != nil {

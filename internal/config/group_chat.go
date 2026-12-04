@@ -101,6 +101,7 @@ func (c GroupChatConfig) Excludes(id int64) bool {
 }
 
 func loadGroupChatConfig(cfg *Config) error {
+	cfg.GroupDecisionTimeoutMs = getIntEnv("GROUP_DECISION_TIMEOUT_MS", 120000)
 	value, err := ParseGroupChatConfig(getStringEnv("GROUP_CHAT_CONFIG", ""))
 	if err == nil {
 		cfg.GroupChat = value

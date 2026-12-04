@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"project-yume/internal/config"
 	"project-yume/internal/llm"
 	"project-yume/internal/storage"
 
@@ -16,12 +17,40 @@ import (
 type participationProvider struct {
 	arguments string
 	request   openai.ChatCompletionRequest
+	deadline  time.Time
 }
 
 func (p *participationProvider) Name() string { return "participation-test" }
-func (p *participationProvider) Complete(_ context.Context, request openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+func (p *participationProvider) Complete(ctx context.Context, request openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
 	p.request = request
+	p.deadline, _ = ctx.Deadline()
 	return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{Role: "assistant", ToolCalls: []openai.ToolCall{{ID: "decision", Type: openai.ToolTypeFunction, Function: openai.FunctionCall{Name: "choose_group_participation", Arguments: p.arguments}}}}}}}, nil
+}
+
+func TestParticipationUsesConfiguredDeadlineAndRespectsParent(t *testing.T) {
+	cfg := config.GetConfig()
+	previous := cfg.GroupDecisionTimeoutMs
+	t.Cleanup(func() { cfg.GroupDecisionTimeoutMs = previous })
+	cfg.GroupDecisionTimeoutMs = 120000
+	for _, boundedParent := range []bool{false, true} {
+		ctx := context.Background()
+		want := time.Now().Add(120 * time.Second)
+		if boundedParent {
+			var cancel context.CancelFunc
+			want = time.Now().Add(5 * time.Second)
+			ctx, cancel = context.WithDeadline(ctx, want)
+			defer cancel()
+		}
+		provider := &participationProvider{arguments: `{"action":"ignore","target_sequence":0,"reason":"继续观察"}`}
+		o, _ := llm.NewOrchestrator([]llm.Provider{provider}, nil)
+		_, _, err := (&GroupChatManager{}).chooseParticipation(ctx, o, 42, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if provider.deadline.IsZero() || provider.deadline.Sub(want).Abs() > time.Second {
+			t.Fatalf("parent bounded=%v: deadline=%v, want approximately %v", boundedParent, provider.deadline, want)
+		}
+	}
 }
 
 func TestParticipationToolAcceptsOnlyActualHumanTargets(t *testing.T) {

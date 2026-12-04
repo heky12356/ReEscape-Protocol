@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	openai "github.com/sashabaranov/go-openai"
@@ -15,9 +16,14 @@ const draftSegmentationPrompt = `你是聊天消息分段器。用户提供的�
 const replyRecoveryPrompt = `上一请求没有产生可用的最终回复。请根据紧邻的当前用户消息和已完成的工具结果生成回复。
 只调用 submit_chat_reply，不能执行其他工具，不能重新查询，不能输出推理过程或工具参数 JSON。按自然聊天语义提交 1-3 个 segments；已经完成并收到结果的事实仍然有效。`
 
-func directSingleSegmentReply(draft string) (FinalReply, bool) {
+var reasoningSegmentationPattern = regexp.MustCompile(`(?i)(?:分|拆)(?:成|为)?[1-4一二两三四](?:-|~|到|至)[1-4一二两三四]段|两段|三段|多段|splitinto|multiplemessages|multiplesegments`)
+
+func directSingleSegmentReply(draft, reasoning string) (FinalReply, bool) {
 	trimmed := strings.TrimSpace(draft)
 	if trimmed == "" || len([]rune(trimmed)) > 160 || strings.ContainsAny(draft, "\r\n") || strings.Contains(draft, "<SEG>") {
+		return FinalReply{}, false
+	}
+	if reasoningRequestsSegmentation(reasoning) {
 		return FinalReply{}, false
 	}
 	if segments := service.SplitFallbackReply(draft); len(segments) != 1 {
@@ -29,6 +35,14 @@ func directSingleSegmentReply(draft string) (FinalReply, bool) {
 		Structured:     true,
 		FallbackReason: "single_segment_fast_path",
 	}, true
+}
+
+func reasoningRequestsSegmentation(reasoning string) bool {
+	normalized := strings.ToLower(strings.Join(strings.Fields(reasoning), ""))
+	for _, phrase := range []string{"不分段", "不要分段", "无需分段", "不用分段", "不必分段", "单段", "一段"} {
+		normalized = strings.ReplaceAll(normalized, phrase, "")
+	}
+	return strings.Contains(normalized, "分段") || reasoningSegmentationPattern.MatchString(normalized)
 }
 
 func replyDraftSegmentationMessages(draft string) []openai.ChatCompletionMessage {

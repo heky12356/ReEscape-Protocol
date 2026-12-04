@@ -100,6 +100,69 @@ func TestRuntimeSubmitsShortPlainTextWithoutSecondCompletion(t *testing.T) {
 	}
 }
 
+func TestRuntimeSegmentsShortPlainTextWhenReasoningRequiresSegments(t *testing.T) {
+	tests := []struct {
+		name      string
+		reasoning string
+		draft     string
+	}{
+		{
+			name:      "numbered range",
+			reasoning: "简单闲聊回复，不需要工具。保持角色口吻，分1-2段。",
+			draft:     "刚刷完一集番，正瘫在椅子上不想动 这会儿快八点十分了，你呢，codex那边改完没有呀",
+		},
+		{
+			name:      "keep segmented",
+			reasoning: "用户说codex差不多改完了。我该顺着接话，问问改得怎么样，有没有看改动。保持分段，不超过3段，短。",
+			draft:     "差不多改完那就去瞅一眼吧，别它改了啥你都不知道 尤其是群聊那块，得实际跑一下才知道稳不稳 看完要是没大问题，今晚就真能歇了",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			provider := &finalReplyProvider{respond: func(_ context.Context, index int) (openai.ChatCompletionMessage, error) {
+				if index == 1 {
+					return openai.ChatCompletionMessage{
+						Role:             "assistant",
+						Content:          test.draft,
+						ReasoningContent: test.reasoning,
+					}, nil
+				}
+				return submittedReplyMessage(`{"segments":[{"text":"第一段"},{"text":"第二段"}]}`), nil
+			}}
+			runtime, turn := newFinalReplyTestRuntime(t, provider, 1)
+			result, err := runtime.RunTurn(context.Background(), turn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(provider.requests) != 2 || !result.ShouldSend || result.FinalReply.FallbackReason != "" || len(result.FinalReply.Segments) != 2 {
+				t.Fatalf("reasoning segmentation hint was ignored: requests=%d result=%+v", len(provider.requests), result)
+			}
+			if payload := provider.requests[1].Messages[1].Content; !strings.Contains(payload, test.draft) {
+				t.Fatalf("segmentation request lost draft: %q", payload)
+			}
+		})
+	}
+}
+
+func TestRuntimeKeepsFastPathWhenReasoningExplicitlyRequestsOneSegment(t *testing.T) {
+	provider := &finalReplyProvider{respond: func(context.Context, int) (openai.ChatCompletionMessage, error) {
+		return openai.ChatCompletionMessage{
+			Role:             "assistant",
+			Content:          "刚看完一集",
+			ReasoningContent: "这是短短一句，不分段，单段回复即可。",
+		}, nil
+	}}
+	runtime, turn := newFinalReplyTestRuntime(t, provider, 1)
+	result, err := runtime.RunTurn(context.Background(), turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.requests) != 1 || len(result.FinalReply.Segments) != 1 ||
+		result.FinalReply.FallbackReason != "single_segment_fast_path" {
+		t.Fatalf("single-segment reasoning unnecessarily added a request: requests=%d result=%+v", len(provider.requests), result)
+	}
+}
+
 func TestRuntimeSegmentsComplexPlainTextWithDraftOnlyRequest(t *testing.T) {
 	provider := &finalReplyProvider{respond: func(_ context.Context, index int) (openai.ChatCompletionMessage, error) {
 		if index == 1 {

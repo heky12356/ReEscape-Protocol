@@ -219,7 +219,7 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 					return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 				}
 				if finalizationMode == replyRecovery {
-					if directReply, direct := directSingleSegmentReply(reply); direct {
+					if directReply, direct := directSingleSegmentReply(reply, message.ReasoningContent); direct {
 						return finishReply(directReply), nil
 					}
 					fallbackDraft = reply
@@ -239,7 +239,7 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 				finalizationMode = replyRecovery
 				continue
 			}
-			if directReply, direct := directSingleSegmentReply(reply); direct {
+			if directReply, direct := directSingleSegmentReply(reply, message.ReasoningContent); direct {
 				return finishReply(directReply), nil
 			}
 			fallbackDraft = reply

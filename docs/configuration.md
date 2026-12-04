@@ -17,8 +17,16 @@
 - `ONEBOT_RECONNECT_INITIAL_MS`、`ONEBOT_RECONNECT_MAX_MS`：断线重连退避范围
 - `ONEBOT_HEARTBEAT_INTERVAL_MS`、`ONEBOT_READ_TIMEOUT_MS`：连接保活参数
 - `ONEBOT_OFFLINE_NOTIFY_USER_ID`：可选。Heartbeat 的 `online` 或 `good` 变为 false 时，向该私聊 QQ 用户发送一次通知；恢复后再次异常会重新通知，同一异常区间不会重复发送。留空关闭。
+- `ONEBOT_FORWARD_ID_FIELD`：`get_forward_msg` 的 ID 参数名，可选 `auto`、`id`、`message_id`。默认 `auto`，先按入站 `forward` 段实际携带的字段请求，失败后自动兼容另一个字段。
+- `ONEBOT_FORWARD_MAX_DEPTH`：嵌套转发的最大展开层级，默认 `3`；超过层级后使用文字占位。
+- `ONEBOT_FORWARD_MAX_NODES`：单条入站消息最多展开的转发节点数，默认 `100`；达到上限后保留已展开内容并添加省略提示。
+- `ONEBOT_FORWARD_MAX_TEXT_CHARS`：单条消息展开后的转发文本上限，默认 `8000` 个字符；超长内容截断，图片仍受独立数量上限保护。
+- `ONEBOT_FORWARD_CONCURRENCY`：最多同时执行的转发展开任务数，默认 `4`。超过并发数的任务进入内存队列等待，不会按队列长度丢弃；队列等待时间不计入任务超时。
+- `ONEBOT_FORWARD_TIMEOUT_MS`：每个转发展开任务从 worker 开始执行后的总预算，默认 `10000` 毫秒。`get_forward_msg` 请求及其 ID 字段兼容重试共用该预算。
 
 OneBot 的 WebSocket 已断开时，当前连接无法发送 QQ 私聊消息；该配置用于 WebSocket 仍存活但 heartbeat 报告账号或健康状态异常的检测。通知由独立 worker 异步发送，不阻塞事件接收循环。
+
+展开工作与 WebSocket 事件读取解耦：接收器持续读取并派发 API 回执，转发任务由固定数量 worker 执行。即使后到的普通消息先具备处理条件，也会等待前一条转发消息完成，再按原始到达顺序进入群聊观察或私聊消息管线。群聊与私聊使用同一套展开流程；接口失败或收到接口拒绝时降级为文字占位。修改这些转发配置后，在下一次连接建立或重启时生效。
 
 修改连接地址或 Token 后重启机器人；配置重载本身不会立即切换已经建立的 WebSocket。接入端应提供同时支持 API 与事件的 OneBot 11 正向 WebSocket，并使用数组消息格式；如有相应开关，关闭自己发送的消息和离线消息上报。
 

@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+func normalizeOneBotForwardIDField(value string) string {
+	return strings.ToLower(strings.TrimSpace(value))
+}
+
 // OneBotImageEndpoint uses the explicit HTTP base, or the WS origin without its
 // WebSocket path. Legacy HOSTADD/WsPort connections use plain HTTP.
 func (cfg *Config) OneBotImageEndpoint() string {
@@ -38,6 +42,30 @@ func validateOneBotImages(cfg *Config) error {
 	}
 	if cfg.OneBotImageAttemptTimeoutMs <= 0 || cfg.OneBotImageTotalTimeoutMs <= 0 || cfg.OneBotImageFailureCooldownMs <= 0 {
 		return fmt.Errorf("OneBot image timeout and cooldown settings must be > 0")
+	}
+	return nil
+}
+
+func validateOneBotForward(cfg *Config) error {
+	switch cfg.OneBotForwardIDField {
+	case "auto", "id", "message_id":
+	default:
+		return fmt.Errorf("ONEBOT_FORWARD_ID_FIELD must be auto, id or message_id")
+	}
+	if cfg.OneBotForwardMaxDepth < 0 || cfg.OneBotForwardMaxDepth > 10 {
+		return fmt.Errorf("ONEBOT_FORWARD_MAX_DEPTH must be in [0,10]")
+	}
+	if cfg.OneBotForwardMaxNodes <= 0 || cfg.OneBotForwardMaxNodes > 1000 {
+		return fmt.Errorf("ONEBOT_FORWARD_MAX_NODES must be in [1,1000]")
+	}
+	if cfg.OneBotForwardMaxTextChars <= 0 || cfg.OneBotForwardMaxTextChars > 100000 {
+		return fmt.Errorf("ONEBOT_FORWARD_MAX_TEXT_CHARS must be in [1,100000]")
+	}
+	if cfg.OneBotForwardConcurrency <= 0 || cfg.OneBotForwardConcurrency > 32 {
+		return fmt.Errorf("ONEBOT_FORWARD_CONCURRENCY must be in [1,32]")
+	}
+	if cfg.OneBotForwardTimeoutMs <= 0 || cfg.OneBotForwardTimeoutMs > 120000 {
+		return fmt.Errorf("ONEBOT_FORWARD_TIMEOUT_MS must be in [1,120000]")
 	}
 	return nil
 }

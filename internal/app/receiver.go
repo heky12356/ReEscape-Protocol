@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"project-yume/internal/config"
 	"project-yume/internal/connect"
 	"project-yume/internal/inbound"
 	"project-yume/internal/metrics"
@@ -21,24 +22,80 @@ import (
 type messageReceiverOptions struct {
 	groupObserver        func(context.Context, model.Msg) error
 	oneBotHealthObserver func(context.Context, model.Response)
+	forwardExpander      forwardExpander
+	forwardConcurrency   int
+	forwardTimeout       time.Duration
 }
 
 func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context.Context, options ...messageReceiverOptions) error {
-	defer close(msgChan)
 	var option messageReceiverOptions
 	if len(options) > 0 {
 		option = options[0]
 	}
+	dispatchCtx, cancelDispatch := context.WithCancel(ctx)
+	defer cancelDispatch()
+	expander := option.forwardExpander
+	if expander == nil {
+		expander = newOneBotForwardResolver(c)
+	}
+	concurrency := option.forwardConcurrency
+	timeout := option.forwardTimeout
+	if concurrency <= 0 || timeout <= 0 {
+		cfg := config.GetConfig()
+		if concurrency <= 0 {
+			concurrency = cfg.OneBotForwardConcurrency
+		}
+		if timeout <= 0 {
+			timeout = time.Duration(cfg.OneBotForwardTimeoutMs) * time.Millisecond
+		}
+	}
+	dispatcher := newForwardDispatcher(
+		dispatchCtx,
+		expander,
+		concurrency,
+		timeout,
+		func(deliverCtx context.Context, msg model.Msg) error {
+			if msg.Type == 0 && option.groupObserver != nil {
+				if err := option.groupObserver(deliverCtx, msg); err != nil {
+					return fmt.Errorf("persist group observation: %w", err)
+				}
+				return nil
+			}
+			select {
+			case msgChan <- msg:
+				return nil
+			case <-deliverCtx.Done():
+				return deliverCtx.Err()
+			}
+		},
+		func(error) {
+			// Unblock ReadMessage when downstream persistence reports a fatal
+			// error; the receiver returns that original error below.
+			_ = c.Close()
+		},
+	)
+	defer func() {
+		dispatcher.Close()
+		close(msgChan)
+	}()
 
 	for {
 		select {
 		case <-ctx.Done():
 			utils.Info("消息接收器已停止")
+			cancelDispatch()
+			if err := dispatcher.Err(); err != nil {
+				return err
+			}
 			return ctx.Err()
 		default:
 			_, message, err := c.ReadMessage()
 			if err != nil {
 				utils.Error("读取消息失败: %v", err)
+				cancelDispatch()
+				if dispatchErr := dispatcher.Err(); dispatchErr != nil {
+					return dispatchErr
+				}
 				return err
 			}
 
@@ -113,45 +170,27 @@ func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context
 			if msg.Sender.Card != "" {
 				internalMsg.Nickname = msg.Sender.Card
 			}
-			if internalMsg.Type == 0 && option.groupObserver != nil {
-				if err := option.groupObserver(ctx, internalMsg); err != nil {
-					return fmt.Errorf("persist group observation: %w", err)
+			if internalMsg.Type != 0 || option.groupObserver == nil {
+				var accepted bool
+				internalMsg, accepted = inbound.RegisterUserMessage(internalMsg)
+				if !accepted {
+					continue
 				}
-				continue
 			}
-			var accepted bool
-			internalMsg, accepted = inbound.RegisterUserMessage(internalMsg)
-			if !accepted {
-				continue
-			}
-			if internalMsg.UserRevision != 0 {
-				// After invalidation this message must reach aggregation so that
-				// there is a replacement for the cancelled reply.
-				select {
-				case msgChan <- internalMsg:
-				case <-ctx.Done():
-					return ctx.Err()
+			if !dispatcher.Submit(msg, internalMsg) {
+				cancelDispatch()
+				if err := dispatcher.Err(); err != nil {
+					return err
 				}
-				continue
-			}
-			select {
-			case msgChan <- internalMsg:
-			case <-time.After(100 * time.Millisecond):
-				utils.Warn("消息通道满，丢弃消息")
-				metrics.IncCounter(
-					"bot_ws_messages_total",
-					"Total WebSocket messages by lifecycle result.",
-					map[string]string{"result": "channel_dropped"},
-				)
+				return fmt.Errorf("forward dispatcher rejected incoming message")
 			}
 		}
 	}
 }
 
-func buildIncomingMessageParts(resp model.Response) []model.MessagePart {
-	parts := make([]model.MessagePart, 0, len(resp.Message))
-
-	for _, segment := range resp.Message {
+func buildMessageSegmentParts(segments []model.ReMessage) []model.MessagePart {
+	parts := make([]model.MessagePart, 0, len(segments))
+	for _, segment := range segments {
 		switch segment.Type {
 		case "text":
 			text := decodeIncomingSegmentValue(segment.Data["text"])
@@ -170,6 +209,11 @@ func buildIncomingMessageParts(resp model.Response) []model.MessagePart {
 			})
 		}
 	}
+	return parts
+}
+
+func buildIncomingMessageParts(resp model.Response) []model.MessagePart {
+	parts := buildMessageSegmentParts(resp.Message)
 
 	if len(parts) > 0 {
 		return parts

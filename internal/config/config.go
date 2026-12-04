@@ -54,6 +54,12 @@ type Config struct {
 	OneBotImageTotalTimeoutMs         int
 	OneBotImageFailureCooldownMs      int
 	OneBotOfflineNotifyUserID         int64
+	OneBotForwardIDField              string
+	OneBotForwardMaxDepth             int
+	OneBotForwardMaxNodes             int
+	OneBotForwardMaxTextChars         int
+	OneBotForwardConcurrency          int
+	OneBotForwardTimeoutMs            int
 	OneBotReconnectInitialMs          int
 	OneBotReconnectMaxMs              int
 	OneBotHeartbeatIntervalMs         int
@@ -237,6 +243,12 @@ func init() {
 	if notifyUserID, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("ONEBOT_OFFLINE_NOTIFY_USER_ID")), 10, 64); err == nil && notifyUserID >= 0 {
 		config.OneBotOfflineNotifyUserID = notifyUserID
 	}
+	config.OneBotForwardIDField = normalizeOneBotForwardIDField(getStringEnv("ONEBOT_FORWARD_ID_FIELD", "auto"))
+	config.OneBotForwardMaxDepth = getIntEnv("ONEBOT_FORWARD_MAX_DEPTH", 3)
+	config.OneBotForwardMaxNodes = getIntEnv("ONEBOT_FORWARD_MAX_NODES", 100)
+	config.OneBotForwardMaxTextChars = getIntEnv("ONEBOT_FORWARD_MAX_TEXT_CHARS", 8000)
+	config.OneBotForwardConcurrency = getIntEnv("ONEBOT_FORWARD_CONCURRENCY", 4)
+	config.OneBotForwardTimeoutMs = getIntEnv("ONEBOT_FORWARD_TIMEOUT_MS", 10000)
 	config.OneBotReconnectInitialMs = getIntEnv("ONEBOT_RECONNECT_INITIAL_MS", 1000)
 	config.OneBotReconnectMaxMs = getIntEnv("ONEBOT_RECONNECT_MAX_MS", 30000)
 	config.OneBotHeartbeatIntervalMs = getIntEnv("ONEBOT_HEARTBEAT_INTERVAL_MS", 15000)

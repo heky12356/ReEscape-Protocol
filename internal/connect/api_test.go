@@ -3,6 +3,8 @@ package connect
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,5 +59,87 @@ func TestCallAPIPreservesReceivedRejectionWhenConnectionCloses(t *testing.T) {
 			outboundWriters.Delete(conn)
 			t.Fatal("API request did not finish on disconnect")
 		}
+	}
+}
+
+func TestCallAPIUsesConfiguredResponseTimeout(t *testing.T) {
+	conn := &websocket.Conn{}
+	writer := newOutboundWriter()
+	outboundWriters.Store(conn, writer)
+	t.Cleanup(func() { outboundWriters.Delete(conn) })
+
+	type apiResult struct {
+		response model.APIResponse
+		err      error
+	}
+	result := make(chan apiResult, 1)
+	go func() {
+		response, err := CallAPIContext(
+			context.Background(),
+			conn,
+			"get_forward_msg",
+			nil,
+			APIWriteOptions{Timeout: 25 * time.Millisecond},
+		)
+		result <- apiResult{response: response, err: err}
+	}()
+
+	var queued queuedMessage
+	select {
+	case queued = <-writer.queue:
+	case <-time.After(time.Second):
+		t.Fatal("API request was not queued")
+	}
+	writeErr := queued.write(func() error { return nil })
+	queued.result <- writeErr
+	close(queued.result)
+
+	select {
+	case got := <-result:
+		if got.err == nil || !strings.Contains(got.err.Error(), "timeout") {
+			t.Fatalf("configured response timeout was not applied: %v", got.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("configured response timeout did not finish the API call")
+	}
+}
+
+func TestCallAPICanStopWaitingWhenContextIsCancelledAfterWrite(t *testing.T) {
+	conn := &websocket.Conn{}
+	writer := newOutboundWriter()
+	outboundWriters.Store(conn, writer)
+	t.Cleanup(func() { outboundWriters.Delete(conn) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := CallAPIContext(
+			ctx,
+			conn,
+			"get_forward_msg",
+			nil,
+			APIWriteOptions{Timeout: time.Second, CancelWaitOnContext: true},
+		)
+		result <- err
+	}()
+
+	var queued queuedMessage
+	select {
+	case queued = <-writer.queue:
+	case <-time.After(time.Second):
+		t.Fatal("API request was not queued")
+	}
+	writeErr := queued.write(func() error { return nil })
+	queued.result <- writeErr
+	close(queued.result)
+	cancel()
+
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("context cancellation was not returned: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled API wait did not stop")
 	}
 }

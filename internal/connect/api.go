@@ -20,8 +20,10 @@ var (
 )
 
 type APIWriteOptions struct {
-	Guard     func(func() error) error
-	OnWritten func()
+	Guard               func(func() error) error
+	OnWritten           func()
+	Timeout             time.Duration
+	CancelWaitOnContext bool
 }
 
 func CallAPI(conn *websocket.Conn, action string, params interface{}) (model.APIResponse, error) {
@@ -73,18 +75,30 @@ func CallAPIContext(ctx context.Context, conn *websocket.Conn, action string, pa
 	if err := WriteMessageContext(ctx, conn, websocket.TextMessage, payload, guard); err != nil {
 		return model.APIResponse{}, err
 	}
-	// The request has crossed the send boundary. Cancellation may stop later
-	// segments, but must not erase this write while its receipt is pending.
+	// The request has crossed the send boundary. By default, cancellation does
+	// not erase a committed write while its receipt is pending. Forward
+	// expansion opts into context cancellation so shutdown and task budgets are
+	// enforced while waiting for an API response.
 
-	timer := time.NewTimer(apiCallTimeout)
+	responseTimeout := apiCallTimeout
+	if option.Timeout > 0 {
+		responseTimeout = option.Timeout
+	}
+	timer := time.NewTimer(responseTimeout)
 	defer timer.Stop()
 
 	var resp model.APIResponse
 	var waitErr error
+	var contextDone <-chan struct{}
+	if option.CancelWaitOnContext {
+		contextDone = ctx.Done()
+	}
 	select {
 	case resp = <-waiter:
 	case <-timer.C:
 		waitErr = fmt.Errorf("onebot api %s timeout", action)
+	case <-contextDone:
+		waitErr = ctx.Err()
 	case <-ConnectionDone(conn):
 		waitErr = fmt.Errorf("onebot api %s connection closed", action)
 	}

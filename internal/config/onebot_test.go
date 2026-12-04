@@ -146,3 +146,48 @@ func TestRuntimeReloadOneBotOfflineNotifyUserID(t *testing.T) {
 		t.Fatal("empty recipient did not disable offline notifications")
 	}
 }
+
+func TestRuntimeReloadOneBotForwardSettings(t *testing.T) {
+	setupRuntimeReloadTest(t)
+	previous := GetConfig()
+	t.Cleanup(func() { configMu.Lock(); config = previous; configMu.Unlock() })
+	clearReloadCallbacks()
+	t.Cleanup(clearReloadCallbacks)
+
+	t.Setenv("ONEBOT_FORWARD_ID_FIELD", "message_id")
+	t.Setenv("ONEBOT_FORWARD_MAX_DEPTH", "4")
+	t.Setenv("ONEBOT_FORWARD_MAX_NODES", "80")
+	t.Setenv("ONEBOT_FORWARD_MAX_TEXT_CHARS", "6000")
+	t.Setenv("ONEBOT_FORWARD_CONCURRENCY", "6")
+	t.Setenv("ONEBOT_FORWARD_TIMEOUT_MS", "12000")
+	if err := ReloadRuntimeConfig(); err != nil {
+		t.Fatal(err)
+	}
+	current := GetConfig()
+	if current.OneBotForwardIDField != "message_id" ||
+		current.OneBotForwardMaxDepth != 4 ||
+		current.OneBotForwardMaxNodes != 80 ||
+		current.OneBotForwardMaxTextChars != 6000 ||
+		current.OneBotForwardConcurrency != 6 ||
+		current.OneBotForwardTimeoutMs != 12000 ||
+		!containsScope(current.LastReloadScopes, ScopeBot) {
+		t.Fatalf("forward settings were not applied: %+v", current)
+	}
+
+	t.Setenv("ONEBOT_FORWARD_ID_FIELD", "both")
+	if err := ReloadRuntimeConfig(); err == nil {
+		t.Fatal("invalid forward id field was accepted")
+	}
+	if GetConfig() != current {
+		t.Fatal("failed forward id reload changed the active configuration")
+	}
+
+	t.Setenv("ONEBOT_FORWARD_ID_FIELD", "auto")
+	t.Setenv("ONEBOT_FORWARD_CONCURRENCY", "0")
+	if err := ReloadRuntimeConfig(); err == nil {
+		t.Fatal("nonpositive forward concurrency was accepted")
+	}
+	if GetConfig() != current {
+		t.Fatal("failed forward concurrency reload changed the active configuration")
+	}
+}

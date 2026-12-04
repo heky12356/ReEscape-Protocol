@@ -87,6 +87,12 @@ func ReloadRuntimeConfig() (err error) {
 			config.OneBotOfflineNotifyUserID = parsed
 		}
 	}
+	config.OneBotForwardIDField = normalizeOneBotForwardIDField(getStringEnv("ONEBOT_FORWARD_ID_FIELD", config.OneBotForwardIDField))
+	config.OneBotForwardMaxDepth = getIntEnv("ONEBOT_FORWARD_MAX_DEPTH", config.OneBotForwardMaxDepth)
+	config.OneBotForwardMaxNodes = getIntEnv("ONEBOT_FORWARD_MAX_NODES", config.OneBotForwardMaxNodes)
+	config.OneBotForwardMaxTextChars = getIntEnv("ONEBOT_FORWARD_MAX_TEXT_CHARS", config.OneBotForwardMaxTextChars)
+	config.OneBotForwardConcurrency = getIntEnv("ONEBOT_FORWARD_CONCURRENCY", config.OneBotForwardConcurrency)
+	config.OneBotForwardTimeoutMs = getIntEnv("ONEBOT_FORWARD_TIMEOUT_MS", config.OneBotForwardTimeoutMs)
 	config.AiProfile = getStringEnv("AI_PROFILE", config.AiProfile)
 	config.AiConfigFile = GetAIConfigFilePath()
 	config.AiBackgroundMaxConcurrency = getIntEnv("AI_BACKGROUND_MAX_CONCURRENCY", 1)

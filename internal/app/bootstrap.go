@@ -39,6 +39,7 @@ type Components struct {
 	FlushWorker      *storage.FlushWorker
 	Persistence      *storage.Persistence
 	Groups           *GroupChatManager
+	OneBotHealth     *oneBotHealthTracker
 	ctx              context.Context
 	cancel           context.CancelFunc
 	workers          workerGroup
@@ -67,6 +68,7 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 		),
 		AgentRuntime: runtimeHandle,
 		FlushWorker:  storage.NewFlushWorker(2 * time.Second),
+		OneBotHealth: newOneBotHealthTracker(),
 	}
 
 	if cfg.EnableNaturalScheduler {
@@ -225,12 +227,14 @@ func StartWorkers(ctx context.Context, conn *websocket.Conn, components *Compone
 	if components.Groups != nil {
 		start(func() { components.Groups.Run(ctx, conn) })
 	}
+	healthNotifier := newOneBotHealthNotifier(conn, components.OneBotHealth)
+	start(func() { healthNotifier.Run(ctx) })
+	receiverOptions := messageReceiverOptions{oneBotHealthObserver: healthNotifier.Observe}
+	if components.Groups != nil {
+		receiverOptions.groupObserver = components.Groups.Observe
+	}
 	if !start(func() {
-		if components.Groups != nil {
-			done <- startMessageReceiver(conn, rawMsgChan, ctx, components.Groups.Observe)
-		} else {
-			done <- startMessageReceiver(conn, rawMsgChan, ctx)
-		}
+		done <- startMessageReceiver(conn, rawMsgChan, ctx, receiverOptions)
 	}) {
 		done <- context.Canceled
 	}

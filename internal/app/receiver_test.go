@@ -45,7 +45,7 @@ func TestReceiverSeparatesAPIResponsesAndNonMessageEvents(t *testing.T) {
 		}
 		for _, payload := range []string{
 			`{"post_type":"meta_event","meta_event_type":"lifecycle"}`,
-			`{"post_type":"meta_event","meta_event_type":"heartbeat"}`,
+			`{"post_type":"meta_event","meta_event_type":"heartbeat","status":{"online":false,"good":false}}`,
 			`{"post_type":"notice","notice_type":"notify","user_id":919191}`,
 			`{"post_type":"request","request_type":"friend","user_id":919191}`,
 			`{"post_type":"message_sent","message_type":"private","user_id":919191,"raw_message":"self echo"}`,
@@ -74,8 +74,17 @@ func TestReceiverSeparatesAPIResponsesAndNonMessageEvents(t *testing.T) {
 	defer connect.Close(conn)
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	messages := make(chan model.Msg, 10)
+	heartbeats := make(chan model.Response, 1)
 	done := make(chan error, 1)
-	go func() { done <- startMessageReceiver(conn, messages, ctx) }()
+	go func() {
+		done <- startMessageReceiver(conn, messages, ctx, messageReceiverOptions{
+			oneBotHealthObserver: func(_ context.Context, response model.Response) {
+				if response.Meta_event_type == "heartbeat" {
+					heartbeats <- response
+				}
+			},
+		})
+	}()
 	if _, err := connect.CallAPI(conn, "get_status", nil); err != nil {
 		t.Fatalf("API response was not dispatched: %v", err)
 	}
@@ -86,6 +95,14 @@ func TestReceiverSeparatesAPIResponsesAndNonMessageEvents(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("text message was not received")
+	}
+	select {
+	case heartbeat := <-heartbeats:
+		if heartbeat.Status == nil || heartbeat.Status.Online || heartbeat.Status.Good {
+			t.Fatalf("heartbeat health status was not decoded: %+v", heartbeat)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("heartbeat observer was not called")
 	}
 	if deliveryCtx.Err() != nil {
 		t.Fatal("notice or self-sent event cancelled the active delivery")

@@ -53,6 +53,7 @@ type Config struct {
 	OneBotImageAttemptTimeoutMs       int
 	OneBotImageTotalTimeoutMs         int
 	OneBotImageFailureCooldownMs      int
+	OneBotOfflineNotifyUserID         int64
 	OneBotReconnectInitialMs          int
 	OneBotReconnectMaxMs              int
 	OneBotHeartbeatIntervalMs         int
@@ -233,6 +234,9 @@ func init() {
 	config.OneBotImageAttemptTimeoutMs = getIntEnv("ONEBOT_IMAGE_ATTEMPT_TIMEOUT_MS", 3000)
 	config.OneBotImageTotalTimeoutMs = getIntEnv("ONEBOT_IMAGE_TOTAL_TIMEOUT_MS", 10000)
 	config.OneBotImageFailureCooldownMs = getIntEnv("ONEBOT_IMAGE_FAILURE_COOLDOWN_MS", 300000)
+	if notifyUserID, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("ONEBOT_OFFLINE_NOTIFY_USER_ID")), 10, 64); err == nil && notifyUserID >= 0 {
+		config.OneBotOfflineNotifyUserID = notifyUserID
+	}
 	config.OneBotReconnectInitialMs = getIntEnv("ONEBOT_RECONNECT_INITIAL_MS", 1000)
 	config.OneBotReconnectMaxMs = getIntEnv("ONEBOT_RECONNECT_MAX_MS", 30000)
 	config.OneBotHeartbeatIntervalMs = getIntEnv("ONEBOT_HEARTBEAT_INTERVAL_MS", 15000)

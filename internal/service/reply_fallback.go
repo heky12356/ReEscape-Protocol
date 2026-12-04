@@ -14,7 +14,7 @@ func SplitFallbackReply(text string) []string {
 		return nil
 	}
 	segments := splitExplicitReplySegments(text)
-	if len(segments) == 1 && !hasFallbackReplyFormatting(text) {
+	if len(segments) == 1 && !HasComplexReplyFormatting(text) {
 		segments = nil
 		for _, line := range strings.Split(text, "\n") {
 			runes := []rune(strings.TrimSpace(line))
@@ -45,8 +45,12 @@ func SplitFallbackReply(text string) []string {
 	return segments
 }
 
-func hasFallbackReplyFormatting(text string) bool {
-	if json.Valid([]byte(text)) {
+// HasComplexReplyFormatting reports structures that the rule-based splitter
+// deliberately keeps intact. The agent uses the same signal when deciding
+// whether a one-segment draft needs a semantic segmentation check.
+func HasComplexReplyFormatting(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && json.Valid([]byte(trimmed)) {
 		return true
 	}
 	for _, marker := range []string{"`", "~~~", "$", "\\(", "\\[", "http://", "https://", "www.", "](", "[[image:"} {

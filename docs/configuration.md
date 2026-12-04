@@ -16,6 +16,9 @@
 - `DATA_DIR`、`LOG_LEVEL`、`LOG_FORMAT`：数据目录及控制台日志配置；`LOG_DIR` 仅供文件日志兼容路径使用，SQLite 运行时日志保存在数据库中。
 - `ONEBOT_RECONNECT_INITIAL_MS`、`ONEBOT_RECONNECT_MAX_MS`：断线重连退避范围
 - `ONEBOT_HEARTBEAT_INTERVAL_MS`、`ONEBOT_READ_TIMEOUT_MS`：连接保活参数
+- `ONEBOT_OFFLINE_NOTIFY_USER_ID`：可选。Heartbeat 的 `online` 或 `good` 变为 false 时，向该私聊 QQ 用户发送一次通知；恢复后再次异常会重新通知，同一异常区间不会重复发送。留空关闭。
+
+OneBot 的 WebSocket 已断开时，当前连接无法发送 QQ 私聊消息；该配置用于 WebSocket 仍存活但 heartbeat 报告账号或健康状态异常的检测。通知由独立 worker 异步发送，不阻塞事件接收循环。
 
 修改连接地址或 Token 后重启机器人；配置重载本身不会立即切换已经建立的 WebSocket。接入端应提供同时支持 API 与事件的 OneBot 11 正向 WebSocket，并使用数组消息格式；如有相应开关，关闭自己发送的消息和离线消息上报。
 

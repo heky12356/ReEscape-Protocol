@@ -33,6 +33,7 @@ deploy/
 ONEBOT_WS_URL=ws://host.docker.internal:3001/
 Token=实际的OneBot访问令牌
 TARGETID=实际的目标用户QQ号
+ONEBOT_OFFLINE_NOTIFY_USER_ID=接收下线通知的私聊QQ号
 ADMIN_API_KEY=自行生成的随机长密钥
 ADMIN_CORS_ORIGINS=http://127.0.0.1:8088,http://localhost:8088
 ```

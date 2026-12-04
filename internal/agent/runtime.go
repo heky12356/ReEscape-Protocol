@@ -97,8 +97,13 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	}
 	scheduleManaged := false
 	fallbackDraft := ""
+	pendingSubmissionMetadata := FinalReply{}
+	hasPendingSubmissionMetadata := false
 	finalizationMode := replyFinalizationOff
 	finishReply := func(reply FinalReply) TurnResult {
+		if hasPendingSubmissionMetadata {
+			reply = preserveSubmissionMetadata(reply, pendingSubmissionMetadata)
+		}
 		events = append(events, finalReplyEvent(turn, correlation, reply))
 		return TurnResult{
 			Handled: true, ShouldSend: true, FinalReply: reply,
@@ -208,6 +213,20 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 			}
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		} else if ok {
+			if finalizationMode == replyFinalizationOff && len(finalReply.Segments) == 1 {
+				draft := finalReply.Segments[0].Text
+				if directReply, direct := directSingleSegmentReply(draft, message.ReasoningContent); direct {
+					pendingSubmissionMetadata = finalReply
+					hasPendingSubmissionMetadata = true
+					return finishReply(directReply), nil
+				}
+				pendingSubmissionMetadata = finalReply
+				hasPendingSubmissionMetadata = true
+				fallbackDraft = draft
+				finalizationMode = replyDraftSegmentation
+				messages = replyDraftSegmentationMessages(draft)
+				continue
+			}
 			return finishReply(finalReply), nil
 		}
 		if finalizationMode != replyFinalizationOff {
@@ -476,6 +495,25 @@ func finalReplyFromToolCalls(calls []openai.ToolCall) (FinalReply, bool, error) 
 	}
 	reply, err := parseSubmittedChatReply(calls[0])
 	return reply, true, err
+}
+
+func preserveSubmissionMetadata(reply, metadata FinalReply) FinalReply {
+	reply.ReplyToMessageID = metadata.ReplyToMessageID
+	if len(reply.Segments) == 0 || len(metadata.Segments) == 0 {
+		return reply
+	}
+	mentionCount := len(reply.Segments[0].Mentions) + len(metadata.Segments[0].Mentions)
+	seen := make(map[int64]struct{}, mentionCount)
+	mentions := make([]int64, 0, mentionCount)
+	for _, userID := range append(append([]int64(nil), metadata.Segments[0].Mentions...), reply.Segments[0].Mentions...) {
+		if _, exists := seen[userID]; exists {
+			continue
+		}
+		seen[userID] = struct{}{}
+		mentions = append(mentions, userID)
+	}
+	reply.Segments[0].Mentions = mentions
+	return reply
 }
 
 func finalReplyEvent(turn *TurnContext, correlation eventlog.Correlation, reply FinalReply) eventlog.Event {

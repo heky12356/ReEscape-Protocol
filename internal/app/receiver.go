@@ -18,8 +18,17 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context.Context, observers ...func(context.Context, model.Msg) error) error {
+type messageReceiverOptions struct {
+	groupObserver        func(context.Context, model.Msg) error
+	oneBotHealthObserver func(context.Context, model.Response)
+}
+
+func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context.Context, options ...messageReceiverOptions) error {
 	defer close(msgChan)
+	var option messageReceiverOptions
+	if len(options) > 0 {
+		option = options[0]
+	}
 
 	for {
 		select {
@@ -64,6 +73,9 @@ func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context
 			// Lifecycle, heartbeat, notice, request and self-sent events must not
 			// enter the message pipeline or interrupt an active delivery.
 			if msg.Post_type != "message" || (msg.Message_type != "private" && msg.Message_type != "group") {
+				if option.oneBotHealthObserver != nil {
+					option.oneBotHealthObserver(ctx, msg)
+				}
 				continue
 			}
 			if msg.Self_id != 0 && msg.User_id == msg.Self_id {
@@ -101,11 +113,9 @@ func startMessageReceiver(c *websocket.Conn, msgChan chan model.Msg, ctx context
 			if msg.Sender.Card != "" {
 				internalMsg.Nickname = msg.Sender.Card
 			}
-			if internalMsg.Type == 0 && len(observers) > 0 {
-				for _, observe := range observers {
-					if err := observe(ctx, internalMsg); err != nil {
-						return fmt.Errorf("persist group observation: %w", err)
-					}
+			if internalMsg.Type == 0 && option.groupObserver != nil {
+				if err := option.groupObserver(ctx, internalMsg); err != nil {
+					return fmt.Errorf("persist group observation: %w", err)
 				}
 				continue
 			}

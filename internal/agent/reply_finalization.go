@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"unicode"
 
 	openai "github.com/sashabaranov/go-openai"
 	"project-yume/internal/service"
@@ -18,15 +19,11 @@ const replyRecoveryPrompt = `上一请求没有产生可用的最终回复。请
 
 var reasoningSegmentationPattern = regexp.MustCompile(`(?i)(?:分|拆)(?:成|为)?[1-4一二两三四](?:-|~|到|至)[1-4一二两三四]段|两段|三段|多段|splitinto|multiplemessages|multiplesegments`)
 
+const directReplyMaxRunes = 30
+
 func directSingleSegmentReply(draft, reasoning string) (FinalReply, bool) {
 	trimmed := strings.TrimSpace(draft)
-	if trimmed == "" || len([]rune(trimmed)) > 160 || strings.ContainsAny(draft, "\r\n") || strings.Contains(draft, "<SEG>") {
-		return FinalReply{}, false
-	}
-	if reasoningRequestsSegmentation(reasoning) {
-		return FinalReply{}, false
-	}
-	if segments := service.SplitFallbackReply(draft); len(segments) != 1 {
+	if trimmed == "" || needsSegmentationDecision(trimmed, reasoning) {
 		return FinalReply{}, false
 	}
 	return FinalReply{
@@ -35,6 +32,37 @@ func directSingleSegmentReply(draft, reasoning string) (FinalReply, bool) {
 		Structured:     true,
 		FallbackReason: "single_segment_fast_path",
 	}, true
+}
+
+func needsSegmentationDecision(trimmedDraft, reasoning string) bool {
+	if len([]rune(trimmedDraft)) > directReplyMaxRunes {
+		return true
+	}
+	if reasoningRequestsSegmentation(reasoning) {
+		return true
+	}
+	if strings.Contains(trimmedDraft, "<SEG>") || service.HasComplexReplyFormatting(trimmedDraft) {
+		return true
+	}
+	runes := []rune(trimmedDraft)
+	for _, value := range runes {
+		if unicode.IsSpace(value) {
+			return true
+		}
+	}
+	for index, value := range runes {
+		if !strings.ContainsRune("。！？!?；;", value) {
+			continue
+		}
+		next := index + 1
+		for next < len(runes) && strings.ContainsRune("。！？!?；;….”’」』）》）\"')", runes[next]) {
+			next++
+		}
+		if next < len(runes) && !unicode.IsSpace(runes[next]) {
+			return true
+		}
+	}
+	return false
 }
 
 func reasoningRequestsSegmentation(reasoning string) bool {

@@ -113,3 +113,36 @@ func TestRuntimeReloadOneBotWSURLValidationAndClearing(t *testing.T) {
 		t.Fatal("empty override did not restore legacy endpoint selection")
 	}
 }
+
+func TestRuntimeReloadOneBotOfflineNotifyUserID(t *testing.T) {
+	setupRuntimeReloadTest(t)
+	previous := GetConfig()
+	t.Cleanup(func() { configMu.Lock(); config = previous; configMu.Unlock() })
+	clearReloadCallbacks()
+	t.Cleanup(clearReloadCallbacks)
+
+	t.Setenv("ONEBOT_OFFLINE_NOTIFY_USER_ID", "123456")
+	if err := ReloadRuntimeConfig(); err != nil {
+		t.Fatal(err)
+	}
+	current := GetConfig()
+	if current.OneBotOfflineNotifyUserID != 123456 || !containsScope(current.LastReloadScopes, ScopeBot) {
+		t.Fatal("offline notification recipient was not reloaded")
+	}
+
+	t.Setenv("ONEBOT_OFFLINE_NOTIFY_USER_ID", "-1")
+	if err := ReloadRuntimeConfig(); err == nil {
+		t.Fatal("negative offline notification recipient was accepted")
+	}
+	if GetConfig() != current {
+		t.Fatal("failed recipient reload changed the active configuration")
+	}
+
+	t.Setenv("ONEBOT_OFFLINE_NOTIFY_USER_ID", "")
+	if err := ReloadRuntimeConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if GetConfig().OneBotOfflineNotifyUserID != 0 {
+		t.Fatal("empty recipient did not disable offline notifications")
+	}
+}

@@ -100,6 +100,107 @@ func TestRuntimeSubmitsShortPlainTextWithoutSecondCompletion(t *testing.T) {
 	}
 }
 
+func TestRuntimeUsesDraftLengthAndBoundaryGate(t *testing.T) {
+	tests := []struct {
+		name         string
+		draft        string
+		wantRequests int
+	}{
+		{name: "one short rune", draft: "好", wantRequests: 1},
+		{name: "short number", draft: "1", wantRequests: 1},
+		{name: "exactly thirty runes", draft: strings.Repeat("好", directReplyMaxRunes), wantRequests: 1},
+		{name: "terminal punctuation", draft: "刚看完。", wantRequests: 1},
+		{name: "over thirty runes", draft: strings.Repeat("好", directReplyMaxRunes+1), wantRequests: 2},
+		{name: "single internal space", draft: "刚看完 一集", wantRequests: 2},
+		{name: "middle sentence boundary", draft: "第一件事。第二件事", wantRequests: 2},
+		{name: "complex formula", draft: "$x+y$", wantRequests: 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			provider := &finalReplyProvider{respond: func(_ context.Context, index int) (openai.ChatCompletionMessage, error) {
+				if index == 1 {
+					return openai.ChatCompletionMessage{Role: "assistant", Content: test.draft}, nil
+				}
+				return submittedReplyMessage(`{"segments":[{"text":"判断后的一段"}]}`), nil
+			}}
+			runtime, turn := newFinalReplyTestRuntime(t, provider, 1)
+			result, err := runtime.RunTurn(context.Background(), turn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(provider.requests) != test.wantRequests || !result.ShouldSend || len(result.FinalReply.Segments) != 1 {
+				t.Fatalf("boundary gate mismatch: requests=%d result=%+v", len(provider.requests), result)
+			}
+		})
+	}
+}
+
+func TestRuntimeGatesSingleSubmittedSegmentButAcceptsSubmittedSegments(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		arguments    string
+		wantRequests int
+		wantSegments int
+	}{
+		{
+			name:         "single complex submission",
+			arguments:    `{"segments":[{"text":"第一件事。第二件事"}]}`,
+			wantRequests: 2,
+			wantSegments: 2,
+		},
+		{
+			name:         "already segmented submission",
+			arguments:    `{"segments":[{"text":"第一件事。"},{"text":"第二件事"}]}`,
+			wantRequests: 1,
+			wantSegments: 2,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			provider := &finalReplyProvider{respond: func(_ context.Context, index int) (openai.ChatCompletionMessage, error) {
+				if index == 1 {
+					return submittedReplyMessage(test.arguments), nil
+				}
+				return submittedReplyMessage(`{"segments":[{"text":"第一件事。"},{"text":"第二件事"}]}`), nil
+			}}
+			runtime, turn := newFinalReplyTestRuntime(t, provider, 1)
+			result, err := runtime.RunTurn(context.Background(), turn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(provider.requests) != test.wantRequests || len(result.FinalReply.Segments) != test.wantSegments {
+				t.Fatalf("submitted reply gate mismatch: requests=%d result=%+v", len(provider.requests), result)
+			}
+			if test.wantRequests == 2 {
+				if len(provider.requests[1].Messages) != 2 {
+					t.Fatalf("segmentation request was not draft-only: %+v", provider.requests[1].Messages)
+				}
+				choice, ok := provider.requests[1].ToolChoice.(openai.ToolChoice)
+				if !ok || choice.Function.Name != SubmitChatReplyToolName {
+					t.Fatal("segmentation request did not force submit_chat_reply")
+				}
+			}
+		})
+	}
+}
+
+func TestRuntimePreservesSubmissionMetadataAcrossSegmentation(t *testing.T) {
+	provider := &finalReplyProvider{respond: func(_ context.Context, index int) (openai.ChatCompletionMessage, error) {
+		if index == 1 {
+			return submittedReplyMessage(`{"reply_to_message_id":77,"segments":[{"text":"第一件事。 第二件事","mentions":[12345]}]}`), nil
+		}
+		return submittedReplyMessage(`{"segments":[{"text":"第一件事。"},{"text":"第二件事"}]}`), nil
+	}}
+	runtime, turn := newFinalReplyTestRuntime(t, provider, 1)
+	result, err := runtime.RunTurn(context.Background(), turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.requests) != 2 || result.FinalReply.ReplyToMessageID != 77 ||
+		len(result.FinalReply.Segments) != 2 || !reflect.DeepEqual(result.FinalReply.Segments[0].Mentions, []int64{12345}) {
+		t.Fatalf("submission metadata was lost during segmentation: %+v", result.FinalReply)
+	}
+}
+
 func TestRuntimeSegmentsShortPlainTextWhenReasoningRequiresSegments(t *testing.T) {
 	tests := []struct {
 		name      string

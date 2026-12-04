@@ -75,6 +75,18 @@ func ReloadRuntimeConfig() (err error) {
 	config.OneBotImageAttemptTimeoutMs = getIntEnv("ONEBOT_IMAGE_ATTEMPT_TIMEOUT_MS", config.OneBotImageAttemptTimeoutMs)
 	config.OneBotImageTotalTimeoutMs = getIntEnv("ONEBOT_IMAGE_TOTAL_TIMEOUT_MS", config.OneBotImageTotalTimeoutMs)
 	config.OneBotImageFailureCooldownMs = getIntEnv("ONEBOT_IMAGE_FAILURE_COOLDOWN_MS", config.OneBotImageFailureCooldownMs)
+	if value, exists := os.LookupEnv("ONEBOT_OFFLINE_NOTIFY_USER_ID"); exists {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			config.OneBotOfflineNotifyUserID = 0
+		} else {
+			parsed, parseErr := strconv.ParseInt(value, 10, 64)
+			if parseErr != nil {
+				return fmt.Errorf("ONEBOT_OFFLINE_NOTIFY_USER_ID must be a non-negative integer")
+			}
+			config.OneBotOfflineNotifyUserID = parsed
+		}
+	}
 	config.AiProfile = getStringEnv("AI_PROFILE", config.AiProfile)
 	config.AiConfigFile = GetAIConfigFilePath()
 	config.AiBackgroundMaxConcurrency = getIntEnv("AI_BACKGROUND_MAX_CONCURRENCY", 1)

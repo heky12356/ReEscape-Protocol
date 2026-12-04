@@ -6,6 +6,10 @@
 
 - `ONEBOT_WS_URL`：可选的 OneBot 11 完整 WebSocket 地址，优先于 `HOSTADD`、`WsPort`。例如 `ws://127.0.0.1:3001/`；具体路径以接入端的正向 WebSocket 配置为准。留空时继续连接 `ws://HOSTADD:WsPort/ws`。支持 `ws://`、`wss://` 和自定义路径，鉴权使用独立的 `Token`，URL 不接受用户信息、查询参数或片段。
 - `HOSTADD`、`WsPort`：未设置 `ONEBOT_WS_URL` 时使用的兼容连接参数
+- `ONEBOT_IMAGE_BASE_URL`：可选的 HTTP(S) 图片服务基础地址，例如 `https://bot.example.com` 或 `https://bot.example.com/images`。本地和内网图片下载前映射到该地址，保留图片路径及查询参数；公网 CDN 图片不改写。留空时使用 `ONEBOT_WS_URL` 的主机和端口，`ws` 转 `http`、`wss` 转 `https`，不继承 WS 路径；未配置完整 WS 地址时使用 `http://HOSTADD:WsPort`。该 HTTP 地址必须实际提供图片服务，只有 WS 转发并不足够。
+- `ONEBOT_IMAGE_ATTEMPT_TIMEOUT_MS`：单次图片下载超时，默认 `3000` 毫秒，每张最多尝试 3 次（含首次）。临时网络故障及 HTTP 408、429、5xx 可以重试，其他 HTTP 错误、非图片和超限图片直接降级。
+- `ONEBOT_IMAGE_TOTAL_TIMEOUT_MS`：每次模型请求中所有图片下载及重试等待的总预算，默认 `10000` 毫秒。预算耗尽后，未完成的图片用文字占位，继续发送其余内容。
+- `ONEBOT_IMAGE_FAILURE_COOLDOWN_MS`：失败图片冷却时间，默认 `300000` 毫秒。冷却期间不重复下载，期满后恢复尝试。缓存仅在进程内保存，最多保留 2048 项；修改图片地址或下载参数后使用新的缓存键。图片地址和下载参数支持配置重载，清空专用地址可恢复 WS 地址推导。
 - `HttpPort`：本项目管理服务端口，与 QQ 接入端的 HTTP 端口无关
 - `Token`：OneBot access token，通过 `Authorization: Bearer ...` 发送
 - `TARGETID`：机器人主要响应的目标会话

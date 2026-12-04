@@ -22,6 +22,67 @@ func TestParseOneBotWSURL(t *testing.T) {
 	}
 }
 
+func TestOneBotImageEndpoint(t *testing.T) {
+	for _, test := range []struct {
+		cfg  Config
+		want string
+	}{
+		{Config{OneBotImageBaseURL: "https://images.example/prefix", OneBotWSURL: "ws://ignored:3001/ws"}, "https://images.example/prefix"},
+		{Config{OneBotWSURL: "ws://server.example:3001/ws"}, "http://server.example:3001"},
+		{Config{OneBotWSURL: "wss://server.example:8443/onebot/ws"}, "https://server.example:8443"},
+		{Config{OneBotWSURL: "wss://server.example/ws"}, "https://server.example"},
+		{Config{Hostadd: "127.0.0.1", WsPort: "3001"}, "http://127.0.0.1:3001"},
+		{Config{Hostadd: "::1", WsPort: "3001"}, "http://[::1]:3001"},
+		{Config{Hostadd: "[::1]", WsPort: "3001"}, "http://[::1]:3001"},
+		{Config{}, ""},
+	} {
+		if got := test.cfg.OneBotImageEndpoint(); got != test.want {
+			t.Errorf("got %q, want %q", got, test.want)
+		}
+	}
+}
+
+func TestRuntimeReloadOneBotImageSettings(t *testing.T) {
+	setupRuntimeReloadTest(t)
+	previous := GetConfig()
+	t.Cleanup(func() { configMu.Lock(); config = previous; configMu.Unlock() })
+	clearReloadCallbacks()
+	t.Cleanup(clearReloadCallbacks)
+	t.Setenv("ONEBOT_WS_URL", "wss://bot.example:8443/ws")
+	t.Setenv("ONEBOT_IMAGE_BASE_URL", "https://images.example/files")
+	t.Setenv("ONEBOT_IMAGE_ATTEMPT_TIMEOUT_MS", "2000")
+	t.Setenv("ONEBOT_IMAGE_TOTAL_TIMEOUT_MS", "6000")
+	t.Setenv("ONEBOT_IMAGE_FAILURE_COOLDOWN_MS", "30000")
+	if err := ReloadRuntimeConfig(); err != nil {
+		t.Fatal(err)
+	}
+	current := GetConfig()
+	if current.OneBotImageEndpoint() != "https://images.example/files" || current.OneBotImageAttemptTimeoutMs != 2000 || current.OneBotImageTotalTimeoutMs != 6000 || current.OneBotImageFailureCooldownMs != 30000 || !containsScope(current.LastReloadScopes, ScopeRuntime) {
+		t.Fatal("image settings were not applied")
+	}
+	for _, invalid := range []string{"ws://localhost:3001", "https://user:secret@example.com", "http://example.com?token=secret", "http://example.com:bad"} {
+		t.Setenv("ONEBOT_IMAGE_BASE_URL", invalid)
+		if err := ReloadRuntimeConfig(); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatal("invalid image URL accepted or credentials leaked", err)
+		}
+		if GetConfig() != current {
+			t.Fatal("failed reload changed active settings")
+		}
+	}
+	t.Setenv("ONEBOT_IMAGE_BASE_URL", "")
+	t.Setenv("ONEBOT_IMAGE_TOTAL_TIMEOUT_MS", "0")
+	if err := ReloadRuntimeConfig(); err == nil {
+		t.Fatal("nonpositive timeout accepted")
+	}
+	t.Setenv("ONEBOT_IMAGE_TOTAL_TIMEOUT_MS", "6000")
+	if err := ReloadRuntimeConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if GetConfig().OneBotImageEndpoint() != "https://bot.example:8443" {
+		t.Fatal("clearing explicit image endpoint did not restore WS fallback")
+	}
+}
+
 func TestRuntimeReloadOneBotWSURLValidationAndClearing(t *testing.T) {
 	setupRuntimeReloadTest(t)
 	previous := GetConfig()

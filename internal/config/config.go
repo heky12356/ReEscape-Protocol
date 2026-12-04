@@ -49,6 +49,10 @@ type Config struct {
 	AdminCORSOrigins                  []string
 	OneBotDialTimeoutMs               int
 	OneBotWSURL                       string
+	OneBotImageBaseURL                string
+	OneBotImageAttemptTimeoutMs       int
+	OneBotImageTotalTimeoutMs         int
+	OneBotImageFailureCooldownMs      int
 	OneBotReconnectInitialMs          int
 	OneBotReconnectMaxMs              int
 	OneBotHeartbeatIntervalMs         int
@@ -222,6 +226,10 @@ func init() {
 	config.AdminCORSOrigins = getStringArrayEnv("ADMIN_CORS_ORIGINS", []string{"http://127.0.0.1:8088", "http://localhost:8088", "http://localhost:5173"})
 	config.OneBotDialTimeoutMs = getIntEnv("ONEBOT_DIAL_TIMEOUT_MS", 10000)
 	config.OneBotWSURL = strings.TrimSpace(os.Getenv("ONEBOT_WS_URL"))
+	config.OneBotImageBaseURL = strings.TrimSpace(os.Getenv("ONEBOT_IMAGE_BASE_URL"))
+	config.OneBotImageAttemptTimeoutMs = getIntEnv("ONEBOT_IMAGE_ATTEMPT_TIMEOUT_MS", 3000)
+	config.OneBotImageTotalTimeoutMs = getIntEnv("ONEBOT_IMAGE_TOTAL_TIMEOUT_MS", 10000)
+	config.OneBotImageFailureCooldownMs = getIntEnv("ONEBOT_IMAGE_FAILURE_COOLDOWN_MS", 300000)
 	config.OneBotReconnectInitialMs = getIntEnv("ONEBOT_RECONNECT_INITIAL_MS", 1000)
 	config.OneBotReconnectMaxMs = getIntEnv("ONEBOT_RECONNECT_MAX_MS", 30000)
 	config.OneBotHeartbeatIntervalMs = getIntEnv("ONEBOT_HEARTBEAT_INTERVAL_MS", 15000)

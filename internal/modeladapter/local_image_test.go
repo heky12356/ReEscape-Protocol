@@ -129,19 +129,24 @@ func TestPrepareRejectsFailedOrInvalidLocalImages(t *testing.T) {
 		}, "exceeds 10 MiB"},
 		{"external-redirect", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://example.test/private.png", http.StatusFound)
-		}, "outside the local network"},
+		}, "outside the allowed service"},
 		{"redirect-loop", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/again", http.StatusFound)
-		}, "too many local image redirects"},
+		}, "too many redirects"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(test.handler)
 			defer server.Close()
 			request := imageRequest("deepseek-flash")
 			request.Messages[0].MultiContent[1].ImageURL.URL = server.URL + "/file.png?token=private-secret"
-			_, err := PrepareContext(context.Background(), request, Options{})
+			parsed, _ := url.Parse(request.Messages[0].MultiContent[1].ImageURL.URL)
+			_, _, err := downloadLocalImage(context.Background(), parsed)
 			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "private-secret") {
 				t.Fatalf("unexpected local image error: %v", err)
+			}
+			prepared, err := PrepareContext(context.Background(), request, Options{})
+			if err != nil || !strings.Contains(prepared.Messages[0].Content, "暂时无法读取") {
+				t.Fatalf("failed image stopped the request: %v", err)
 			}
 		})
 	}

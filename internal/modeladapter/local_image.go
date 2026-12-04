@@ -2,6 +2,7 @@ package modeladapter
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -10,12 +11,54 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
 const maxLocalImageBytes = 10 << 20
 
 var localImageClient = newLocalImageClient()
+
+// ImageOptions applies to local OneBot images and images already using BaseURL.
+// Public CDN URLs and data URLs retain their existing pass-through behavior.
+type ImageOptions struct {
+	BaseURL         string
+	AttemptTimeout  time.Duration
+	TotalTimeout    time.Duration
+	FailureCooldown time.Duration
+}
+
+func (o ImageOptions) defaults() ImageOptions {
+	if o.AttemptTimeout <= 0 {
+		o.AttemptTimeout = 3 * time.Second
+	}
+	if o.TotalTimeout <= 0 {
+		o.TotalTimeout = 10 * time.Second
+	}
+	if o.FailureCooldown <= 0 {
+		o.FailureCooldown = 5 * time.Minute
+	}
+	return o
+}
+
+var errImageCooldown = errors.New("image download is cooling down")
+var errImageRedirect = errors.New("image redirect outside the allowed service or too many redirects")
+
+type imageFailure struct {
+	done  chan struct{}
+	until time.Time
+	data  string
+	err   error
+}
+
+// Only failures remain globally; successful bytes live in the request or in
+// waiters for an in-flight download. Hashes avoid retaining signed source URLs.
+var imageFailures = struct {
+	sync.Mutex
+	entries map[[32]byte]*imageFailure
+}{entries: make(map[[32]byte]*imageFailure)}
+
+const maxImageFailureEntries = 2048
 
 func newLocalImageClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -24,16 +67,6 @@ func newLocalImageClient() *http.Client {
 	transport.Proxy = nil
 	return &http.Client{
 		Transport: transport,
-		Timeout:   10 * time.Second,
-		CheckRedirect: func(request *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("too many local image redirects")
-			}
-			if !isLocalImageURL(request.URL) {
-				return errors.New("local image redirected outside the local network")
-			}
-			return nil
-		},
 	}
 }
 
@@ -54,52 +87,190 @@ func isLocalImageURL(source *url.URL) bool {
 // The cache lives for one prepared request, deduplicating image references in
 // history and the current turn without retaining private image bytes globally.
 type localImageLoader struct {
-	cache map[string]string
+	cache    map[string]string
+	failures map[string]error
+	options  ImageOptions
+	parent   context.Context
 }
 
 func (loader *localImageLoader) inline(ctx context.Context, source string) (string, error) {
 	parsed, err := url.Parse(source)
-	if err != nil || !isLocalImageURL(parsed) {
+	if err != nil {
 		return source, nil
 	}
+	base, _ := url.Parse(loader.options.BaseURL)
+	local := isLocalImageURL(parsed)
+	sameService := base != nil && base.Host != "" && parsed.Scheme == base.Scheme && strings.EqualFold(parsed.Host, base.Host)
+	if !local && !sameService {
+		return source, nil
+	}
+	if local && base != nil && base.Host != "" {
+		mapped := *base
+		mapped.RawPath = strings.TrimRight(base.EscapedPath(), "/") + parsed.EscapedPath()
+		mapped.Path, err = url.PathUnescape(mapped.RawPath)
+		if err != nil {
+			return "", errors.New("invalid image path")
+		}
+		mapped.RawQuery, mapped.ForceQuery = parsed.RawQuery, parsed.ForceQuery
+		mapped.Fragment = ""
+		// Do not add a configured prefix twice to already mapped history.
+		prefix := strings.TrimRight(base.EscapedPath(), "/")
+		alreadyPrefixed := prefix == "" || parsed.EscapedPath() == prefix || strings.HasPrefix(parsed.EscapedPath(), prefix+"/")
+		if !sameService || !alreadyPrefixed {
+			parsed = &mapped
+		}
+	}
+	source = parsed.String()
 	if data, ok := loader.cache[source]; ok {
 		return data, nil
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err, ok := loader.failures[source]; ok {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	key := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d/%d/%d", source, loader.options.BaseURL, loader.options.AttemptTimeout, loader.options.TotalTimeout, loader.options.FailureCooldown)))
+	data, err := loader.sharedDownload(ctx, key, parsed)
 	if err != nil {
-		return "", errors.New("cannot construct local image request")
+		loader.failures[source] = err
+	} else {
+		loader.cache[source] = data
+	}
+	return data, err
+}
+
+func (loader *localImageLoader) sharedDownload(ctx context.Context, key [32]byte, source *url.URL) (string, error) {
+	for {
+		imageFailures.Lock()
+		now := time.Now()
+		for k, entry := range imageFailures.entries {
+			if !entry.until.IsZero() && !now.Before(entry.until) {
+				delete(imageFailures.entries, k)
+			}
+		}
+		if entry := imageFailures.entries[key]; entry != nil {
+			cooling := !entry.until.IsZero()
+			imageFailures.Unlock()
+			if cooling {
+				return "", errImageCooldown
+			}
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-entry.done:
+				// A different turn's cancellation must not cancel this turn.
+				if errors.Is(entry.err, context.Canceled) {
+					continue
+				}
+				return entry.data, entry.err
+			}
+		}
+		if len(imageFailures.entries) >= maxImageFailureEntries {
+			var oldestKey [32]byte
+			var oldest time.Time
+			for k, entry := range imageFailures.entries {
+				if !entry.until.IsZero() && (oldest.IsZero() || entry.until.Before(oldest)) {
+					oldestKey, oldest = k, entry.until
+				}
+			}
+			if oldest.IsZero() {
+				imageFailures.Unlock()
+				return "", errors.New("image downloader is busy")
+			}
+			delete(imageFailures.entries, oldestKey)
+		}
+		entry := &imageFailure{done: make(chan struct{})}
+		imageFailures.entries[key] = entry
+		imageFailures.Unlock()
+		data, err := loader.downloadWithRetry(ctx, source)
+		imageFailures.Lock()
+		entry.data, entry.err = data, err
+		if err != nil && loader.parent.Err() == nil {
+			entry.until = time.Now().Add(loader.options.FailureCooldown)
+		} else {
+			delete(imageFailures.entries, key)
+			if loader.parent.Err() != nil {
+				entry.err = context.Canceled
+			}
+		}
+		close(entry.done)
+		imageFailures.Unlock()
+		return data, err
+	}
+}
+
+func (loader *localImageLoader) downloadWithRetry(ctx context.Context, source *url.URL) (string, error) {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, loader.options.AttemptTimeout)
+		data, retry, err := downloadLocalImage(attemptCtx, source)
+		cancel()
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
+		if !retry || attempt == 2 {
+			break
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return "", lastErr
+}
+
+func downloadLocalImage(ctx context.Context, source *url.URL) (string, bool, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.String(), nil)
+	if err != nil {
+		return "", false, errors.New("cannot construct local image request")
 	}
 	request.Header.Set("Accept", "image/*")
-	response, err := localImageClient.Do(request)
+	client := *localImageClient
+	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		sameOrigin := request.URL.Scheme == source.Scheme && strings.EqualFold(request.URL.Host, source.Host)
+		if len(via) >= 3 || (!sameOrigin && !(isLocalImageURL(source) && isLocalImageURL(request.URL))) {
+			return errImageRedirect
+		}
+		return nil
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		// url.Error includes the source URL, which may contain signed parameters.
 		var requestError *url.Error
 		if errors.As(err, &requestError) {
 			err = requestError.Err
 		}
-		return "", fmt.Errorf("download local image: %w", err)
+		return "", !errors.Is(err, errImageRedirect), fmt.Errorf("download local image: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download local image: HTTP %d", response.StatusCode)
+		retry := response.StatusCode == 408 || response.StatusCode == 429 || response.StatusCode >= 500
+		return "", retry, fmt.Errorf("download local image: HTTP %d", response.StatusCode)
 	}
 	if response.ContentLength > maxLocalImageBytes {
-		return "", errors.New("local image exceeds 10 MiB")
+		return "", false, errors.New("local image exceeds 10 MiB")
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxLocalImageBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("read local image: %w", err)
+		return "", true, fmt.Errorf("read local image: %w", err)
 	}
 	if len(data) > maxLocalImageBytes {
-		return "", errors.New("local image exceeds 10 MiB")
+		return "", false, errors.New("local image exceeds 10 MiB")
 	}
 	// Infer the type from bytes rather than trusting a file extension or an
 	// image Content-Type on an HTML error page.
 	mime := http.DetectContentType(data)
 	if !strings.HasPrefix(mime, "image/") {
-		return "", errors.New("local image response is not an image")
+		return "", false, errors.New("local image response is not an image")
 	}
 	encoded := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
-	loader.cache[source] = encoded
-	return encoded, nil
+	return encoded, false, nil
 }

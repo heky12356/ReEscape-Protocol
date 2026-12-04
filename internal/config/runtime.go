@@ -69,6 +69,12 @@ func ReloadRuntimeConfig() (err error) {
 		config.OneBotWSURL = strings.TrimSpace(value)
 	}
 	config.HttpPort = getStringEnv("HttpPort", "8088")
+	if value, exists := os.LookupEnv("ONEBOT_IMAGE_BASE_URL"); exists {
+		config.OneBotImageBaseURL = strings.TrimSpace(value)
+	}
+	config.OneBotImageAttemptTimeoutMs = getIntEnv("ONEBOT_IMAGE_ATTEMPT_TIMEOUT_MS", config.OneBotImageAttemptTimeoutMs)
+	config.OneBotImageTotalTimeoutMs = getIntEnv("ONEBOT_IMAGE_TOTAL_TIMEOUT_MS", config.OneBotImageTotalTimeoutMs)
+	config.OneBotImageFailureCooldownMs = getIntEnv("ONEBOT_IMAGE_FAILURE_COOLDOWN_MS", config.OneBotImageFailureCooldownMs)
 	config.AiProfile = getStringEnv("AI_PROFILE", config.AiProfile)
 	config.AiConfigFile = GetAIConfigFilePath()
 

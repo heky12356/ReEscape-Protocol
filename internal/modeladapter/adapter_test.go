@@ -126,8 +126,8 @@ func TestPrepareRejectsInvalidConfigurationAndImageSources(t *testing.T) {
 	for _, source := range []string{"file:///secret.png", "https://", "data:image/png;base64,", "relative.png"} {
 		request := imageRequest("deepseek-flash")
 		request.Messages[0].MultiContent[1].ImageURL.URL = source
-		if _, err := Prepare(request, Options{}); err == nil {
-			t.Fatal("invalid image source was accepted", source)
+		if prepared, err := Prepare(request, Options{}); err != nil || !strings.Contains(prepared.Messages[0].Content, "暂时无法读取") {
+			t.Fatal("invalid image source did not become a placeholder", source, err)
 		}
 	}
 	request := imageRequest("deepseek-flash")

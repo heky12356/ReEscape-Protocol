@@ -24,6 +24,7 @@ type Options struct {
 	Rules            []Rule
 	LegacyImageInput bool
 	ImageDetail      string
+	Images           ImageOptions
 }
 
 type Selection struct {
@@ -112,7 +113,10 @@ func PrepareContext(ctx context.Context, request openai.ChatCompletionRequest, o
 		return request, err
 	}
 	selection := Resolve(request.Model, options)
-	images := localImageLoader{cache: make(map[string]string)}
+	imageOptions := options.Images.defaults()
+	imageCtx, cancelImages := context.WithTimeout(ctx, imageOptions.TotalTimeout)
+	defer cancelImages()
+	images := localImageLoader{cache: make(map[string]string), failures: make(map[string]error), options: imageOptions, parent: ctx}
 	request.Messages = append([]openai.ChatCompletionMessage(nil), request.Messages...)
 	for i, message := range request.Messages {
 		if len(message.MultiContent) == 0 {
@@ -123,7 +127,10 @@ func PrepareContext(ctx context.Context, request openai.ChatCompletionRequest, o
 			parts = append(parts, openai.ChatMessagePart{Type: openai.ChatMessagePartTypeText, Text: message.Content})
 		}
 		onlyText := true
-		for j, part := range message.MultiContent {
+		for _, part := range message.MultiContent {
+			if err := ctx.Err(); err != nil {
+				return request, err
+			}
 			if part.Type == openai.ChatMessagePartTypeImageURL {
 				if !selection.ImageInput {
 					parts = append(parts, openai.ChatMessagePart{Type: openai.ChatMessagePartTypeText, Text: "[图片：当前模型未启用图像输入]"})
@@ -133,14 +140,19 @@ func PrepareContext(ctx context.Context, request openai.ChatCompletionRequest, o
 					return request, fmt.Errorf("deepseek does not support images in assistant messages (message %d)", i)
 				}
 				if part.ImageURL == nil || !validImageSource(part.ImageURL.URL) {
-					return request, fmt.Errorf("invalid image source at message %d part %d: use an HTTP(S) URL or image data URL", i, j)
+					parts = append(parts, unavailableImagePart())
+					continue
 				}
 				image := *part.ImageURL
 				image.URL = strings.TrimSpace(image.URL)
 				var err error
-				image.URL, err = images.inline(ctx, image.URL)
+				image.URL, err = images.inline(imageCtx, image.URL)
 				if err != nil {
-					return request, fmt.Errorf("image at message %d part %d: %w", i, j, err)
+					if ctx.Err() != nil {
+						return request, ctx.Err()
+					}
+					parts = append(parts, unavailableImagePart())
+					continue
 				}
 				if image.Detail == "" {
 					image.Detail = openai.ImageURLDetail(strings.ToLower(strings.TrimSpace(options.ImageDetail)))
@@ -166,7 +178,14 @@ func PrepareContext(ctx context.Context, request openai.ChatCompletionRequest, o
 		}
 		request.Messages[i] = message
 	}
+	if err := ctx.Err(); err != nil {
+		return request, err
+	}
 	return request, nil
+}
+
+func unavailableImagePart() openai.ChatMessagePart {
+	return openai.ChatMessagePart{Type: openai.ChatMessagePartTypeText, Text: "[用户发送了一张图片，但暂时无法读取其内容]"}
 }
 
 func validImageSource(source string) bool {

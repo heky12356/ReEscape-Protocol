@@ -35,6 +35,9 @@ func validateConfig(cfg *Config) error {
 	if cfg == nil {
 		return fmt.Errorf("config is nil")
 	}
+	if err := validateOneBotImages(cfg); err != nil {
+		return err
+	}
 	if cfg.OneBotWSURL != "" {
 		if _, err := ParseOneBotWSURL(cfg.OneBotWSURL); err != nil {
 			return err
@@ -136,6 +139,9 @@ func changedScopes(before, after *Config) []ConfigScope {
 		result = append(result, ScopeStorage)
 	}
 	if groupChanged || contextChanged || !reflect.DeepEqual([]any{before.EnableNaturalScheduler, before.EnableEmotionalMemory, before.ActiveHours, before.SleepHours, before.BaseInterval, before.RandomFactor, before.ProactiveClaimLeaseMs, before.ProactiveSkipOnPendingUser, before.ProactiveUserMessageGraceMs, before.RequestIDHeader, before.EnableHealthEndpoint, before.EnableMetrics, before.MetricsPath, before.MessageAggregateIdleWindowMs, before.MessageAggregateMaxWindowMs, before.MessageAggregateMaxMessages, before.EnableTimeContext, before.TimeContextTimezone, before.TimeContextFormat, before.EnableVisionInput, before.VisionImageDetail, before.EnableImageOCRFallback, before.EnableImageAssetReply, before.ImageAssetDir, before.ImageAssetIndexFile, before.EnableSpaceSegmentDelimiter, before.ContextRecentTurns, before.ContextSummaryMaxTurns, before.ContextOpenLoopLimit, before.EnableReactAgent, before.ReactMaxSteps, before.ReactToolTimeoutMs, before.ReactAllowWriteTools, before.ReactTraceMode, before.ReactTotalTimeoutMs, before.WebSearchMaxResults, before.WebToolTimeoutMs, before.WebFetchMaxBytes, before.WebFetchMaxChars, before.WebFetchUserAgent, before.TavilySearchDepth, before.TavilyTopic, before.TavilyIncludeAnswer, before.TavilyIncludeRawContent, before.TavilySafeSearch, before.Character, before.AllowCharacterIdentityExplanation, before.AiPrompt, before.BasePrompt, before.UserPrompt, before.CharacterPrompt}, []any{after.EnableNaturalScheduler, after.EnableEmotionalMemory, after.ActiveHours, after.SleepHours, after.BaseInterval, after.RandomFactor, after.ProactiveClaimLeaseMs, after.ProactiveSkipOnPendingUser, after.ProactiveUserMessageGraceMs, after.RequestIDHeader, after.EnableHealthEndpoint, after.EnableMetrics, after.MetricsPath, after.MessageAggregateIdleWindowMs, after.MessageAggregateMaxWindowMs, after.MessageAggregateMaxMessages, after.EnableTimeContext, after.TimeContextTimezone, after.TimeContextFormat, after.EnableVisionInput, after.VisionImageDetail, after.EnableImageOCRFallback, after.EnableImageAssetReply, after.ImageAssetDir, after.ImageAssetIndexFile, after.EnableSpaceSegmentDelimiter, after.ContextRecentTurns, after.ContextSummaryMaxTurns, after.ContextOpenLoopLimit, after.EnableReactAgent, after.ReactMaxSteps, after.ReactToolTimeoutMs, after.ReactAllowWriteTools, after.ReactTraceMode, after.ReactTotalTimeoutMs, after.WebSearchMaxResults, after.WebToolTimeoutMs, after.WebFetchMaxBytes, after.WebFetchMaxChars, after.WebFetchUserAgent, after.TavilySearchDepth, after.TavilyTopic, after.TavilyIncludeAnswer, after.TavilyIncludeRawContent, after.TavilySafeSearch, after.Character, after.AllowCharacterIdentityExplanation, after.AiPrompt, after.BasePrompt, after.UserPrompt, after.CharacterPrompt}) {
+		result = append(result, ScopeRuntime)
+	}
+	if !containsScope(result, ScopeRuntime) && (before.OneBotImageBaseURL != after.OneBotImageBaseURL || before.OneBotImageAttemptTimeoutMs != after.OneBotImageAttemptTimeoutMs || before.OneBotImageTotalTimeoutMs != after.OneBotImageTotalTimeoutMs || before.OneBotImageFailureCooldownMs != after.OneBotImageFailureCooldownMs) {
 		result = append(result, ScopeRuntime)
 	}
 	sort.Slice(result, func(i, j int) bool { return strings.Compare(string(result[i]), string(result[j])) < 0 })

@@ -27,9 +27,7 @@ type runtimeStyleProvider struct {
 
 func (p *runtimeStyleProvider) Name() string { return "runtime-style-test" }
 func (p *runtimeStyleProvider) Complete(ctx context.Context, req openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
-	p.mu.Lock()
-	p.requests = append(p.requests, req)
-	p.mu.Unlock()
+	requestNumber := p.recordRequest(req)
 	content := "好耶，我们慢慢聊。"
 	if req.Model == "observe" {
 		if p.observerStarted != nil {
@@ -53,17 +51,42 @@ func (p *runtimeStyleProvider) Complete(ctx context.Context, req openai.ChatComp
 		}
 		data, _ := json.Marshal(map[string]any{"signals": []memory.StyleSignal{{Kind: "observation", Key: "casual", Dimension: "tone", Rule: "自然轻松地用短句交流", Source: input.Current, Confidence: .95}}})
 		content = string(data)
-		if p.broken {
+		if p.isBroken() {
 			content = "invalid json"
 		}
 	} else {
 		arguments, _ := json.Marshal(map[string]any{"segments": []map[string]string{{"text": content}}})
 		return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{
-			Role: "assistant", ToolCalls: []openai.ToolCall{{ID: fmt.Sprintf("reply-%d", len(p.requests)), Type: openai.ToolTypeFunction,
+			Role: "assistant", ToolCalls: []openai.ToolCall{{ID: fmt.Sprintf("reply-%d", requestNumber), Type: openai.ToolTypeFunction,
 				Function: openai.FunctionCall{Name: SubmitChatReplyToolName, Arguments: string(arguments)}}},
 		}}}}, nil
 	}
 	return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{Role: "assistant", Content: content}, FinishReason: openai.FinishReasonStop}}}, nil
+}
+
+func (p *runtimeStyleProvider) recordRequest(req openai.ChatCompletionRequest) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.requests = append(p.requests, req)
+	return len(p.requests)
+}
+
+func (p *runtimeStyleProvider) requestsSnapshot() []openai.ChatCompletionRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]openai.ChatCompletionRequest(nil), p.requests...)
+}
+
+func (p *runtimeStyleProvider) isBroken() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.broken
+}
+
+func (p *runtimeStyleProvider) setBroken(broken bool) {
+	p.mu.Lock()
+	p.broken = broken
+	p.mu.Unlock()
 }
 
 func TestRuntimeReplyDoesNotWaitForStyleObservation(t *testing.T) {
@@ -87,19 +110,35 @@ func TestRuntimeReplyDoesNotWaitForStyleObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := NewRuntimeWithOrchestrator(tools.NewRegistry(), nil, Budget{MaxSteps: 1, TotalTimeout: time.Second}, o)
-	defer runtime.Close()
-	turn := NewTurnContext(TurnInput{RequestID: "nonblocking", UserID: 887801, SessionID: "runtime-nonblocking-style", Message: "今天也不错"})
+	sessionID := fmt.Sprintf("runtime-nonblocking-style-%d", time.Now().UnixNano())
+	turn := NewTurnContext(TurnInput{RequestID: "nonblocking-" + sessionID, UserID: 887801, SessionID: sessionID, Message: "今天也不错"})
+	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	var releaseOnce sync.Once
+	releaseObserver := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	t.Cleanup(func() {
+		cancel()
+		releaseObserver()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Errorf("foreground turn did not stop during cleanup")
+		}
+		runtime.Close()
+	})
 	go func() {
-		result, err := runtime.RunTurn(context.Background(), turn)
+		result, err := runtime.RunTurn(ctx, turn)
 		if err == nil && !result.ShouldSend {
 			err = fmt.Errorf("reply was not generated")
 		}
 		done <- err
+		close(done)
 	}()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("style observation did not start")
 	}
 	select {
@@ -110,7 +149,7 @@ func TestRuntimeReplyDoesNotWaitForStyleObservation(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 		t.Fatal("reply waited for the background style observer")
 	}
-	close(release)
+	releaseObserver()
 	runtime.WaitBackground()
 }
 
@@ -132,7 +171,8 @@ func TestRuntimeDefersStyleObservationWithoutBlockingReplies(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := NewRuntimeWithOrchestrator(tools.NewRegistry(), nil, Budget{MaxSteps: 1, TotalTimeout: time.Second * 5}, o)
-	const sid = "runtime-natural-style"
+	t.Cleanup(r.Close)
+	sid := fmt.Sprintf("runtime-natural-style-%d", time.Now().UnixNano())
 	const uid = 887799
 	for i := 1; i <= 4; i++ {
 		text := fmt.Sprintf("好耶，今天又完成第%d件事", i)
@@ -143,10 +183,11 @@ func TestRuntimeDefersStyleObservationWithoutBlockingReplies(t *testing.T) {
 			t.Fatalf("turn failed: %v %+v", err, result)
 		}
 		r.WaitBackground()
+		requests := p.requestsSnapshot()
 		var last openai.ChatCompletionRequest
-		for i := len(p.requests) - 1; i >= 0; i-- {
-			if p.requests[i].Model != "observe" {
-				last = p.requests[i]
+		for i := len(requests) - 1; i >= 0; i-- {
+			if requests[i].Model != "observe" {
+				last = requests[i]
 				break
 			}
 		}
@@ -163,21 +204,21 @@ func TestRuntimeDefersStyleObservationWithoutBlockingReplies(t *testing.T) {
 		}
 		sm.RecordAssistantTurn(sid, result.FinalReply.Content, time.Now(), false)
 	}
-	if len(p.requests) != 8 {
-		t.Fatalf("expected one observation and one reply per turn, got %d", len(p.requests))
+	if requests := p.requestsSnapshot(); len(requests) != 8 {
+		t.Fatalf("expected one observation and one reply per turn, got %d", len(requests))
 	}
-	p.broken = true
+	p.setBroken(true)
 	turn := NewTurnContext(TurnInput{RequestID: "failed-observer", UserID: uid, SessionID: sid, Message: "今天也不错"})
 	if result, err := r.RunTurn(context.Background(), turn); err != nil || !result.ShouldSend {
 		t.Fatalf("observer failure broke reply: %v", err)
 	}
 	r.WaitBackground()
-	before := len(p.requests)
+	before := len(p.requestsSnapshot())
 	proactive := NewTurnContext(TurnInput{RequestID: "proactive", UserID: uid, SessionID: sid, Trigger: TriggerProactive, Actor: ActorScheduler})
 	if _, err := r.RunTurn(context.Background(), proactive); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.requests) != before+1 {
+	if len(p.requestsSnapshot()) != before+1 {
 		t.Fatal("proactive output was treated as new observation")
 	}
 }

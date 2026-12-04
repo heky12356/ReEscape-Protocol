@@ -63,22 +63,23 @@ docker compose ps
 
 Compose 使用 bind mount，将 `deploy/config` 挂载到 `/app/config`，`deploy/data` 挂载到 `/app/data`。SQLite 数据库、WAL/SHM、备份和图片放在同一个数据目录中。SQLite 目录应位于宿主机本地磁盘，运行中的数据库不要放在跨主机共享目录。
 
-可通过 Compose 插值变量改变宿主机路径和端口。Linux/macOS 示例：
+可通过 Compose 插值变量改变宿主机路径、监听地址和端口。`REE_HTTP_BIND` 默认是 `0.0.0.0`，会允许从其他主机访问管理后台；只允许本机访问时设为 `127.0.0.1`。Linux/macOS 示例：
 
 ```sh
-REE_HTTP_PORT=18088 REE_CONFIG_DIR=/srv/reescape/config REE_DATA_DIR=/srv/reescape/data docker compose up -d --build
+REE_HTTP_BIND=127.0.0.1 REE_HTTP_PORT=18088 REE_CONFIG_DIR=/srv/reescape/config REE_DATA_DIR=/srv/reescape/data docker compose up -d --build
 ```
 
 PowerShell 示例：
 
 ```powershell
+$env:REE_HTTP_BIND = '127.0.0.1'
 $env:REE_HTTP_PORT = '18088'
 $env:REE_CONFIG_DIR = 'D:/reescape/config'
 $env:REE_DATA_DIR = 'D:/reescape/data'
 docker compose up -d --build
 ```
 
-每次管理该 Compose 项目时使用相同的目录变量；也可写入单独的 Compose 插值文件，再始终通过 `docker compose --env-file 文件名 ...` 操作。它与程序读取的 `runtime.env` 用途不同。更换端口后同步修改 `ADMIN_CORS_ORIGINS`。容器内固定监听 `0.0.0.0:8088`，由镜像环境变量提供，避免挂载配置覆盖后导致映射或健康检查失效。
+每次管理该 Compose 项目时使用相同的目录变量；也可写入单独的 Compose 插值文件，再始终通过 `docker compose --env-file 文件名 ...` 操作。它与程序读取的 `runtime.env` 用途不同。更换宿主机端口或通过公网地址访问时同步修改 `ADMIN_CORS_ORIGINS`。容器内固定监听 `0.0.0.0:8088`，由镜像环境变量提供，避免挂载配置覆盖后导致映射或健康检查失效。
 
 入口脚本短暂以 root 创建并调整两个挂载根目录的所有者，然后以 UID/GID `10001:10001` 初始化配置和启动程序；已有文件不递归更改权限。Linux 上导入原有配置或数据时，需要让该 UID 能读取和写入这些文件。对专门用于本项目的目录，可在停机后执行：
 
@@ -87,7 +88,7 @@ docker compose stop bot
 docker compose run --rm --no-deps --user 0 --entrypoint chown bot -R 10001:10001 /app/config /app/data
 ```
 
-管理端口默认仅发布到宿主机 `127.0.0.1`。需要远程访问时，在宿主机配置 HTTPS 反向代理并设置实际 CORS 来源和 `ADMIN_COOKIE_SECURE=true`。代理的事件 WebSocket、日志 SSE 和上传设置见[管理后台部署](./security.md#管理后台部署)。
+管理端口默认发布到所有宿主机网卡，方便通过服务器公网地址访问。公网部署应在云防火墙中只放行实际使用的端口，并在宿主机配置 HTTPS 反向代理、设置实际 CORS 来源和 `ADMIN_COOKIE_SECURE=true`。只允许本机访问时设置 `REE_HTTP_BIND=127.0.0.1`。代理的事件 WebSocket、日志 SSE 和上传设置见[管理后台部署](./security.md#管理后台部署)。
 
 ## 健康检查与退出
 

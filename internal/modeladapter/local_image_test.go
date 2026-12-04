@@ -35,6 +35,9 @@ func TestPrepareInlinesLocalImagesWithoutChangingHistory(t *testing.T) {
 		if r.Header.Get("Accept") != "image/*" {
 			t.Error("missing image accept header")
 		}
+		if got := r.Header.Get("Authorization"); got != "Bearer image-token" {
+			t.Errorf("missing image authorization: %q", got)
+		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Write(data)
 	}))
@@ -43,7 +46,13 @@ func TestPrepareInlinesLocalImagesWithoutChangingHistory(t *testing.T) {
 	request.Messages[0].MultiContent[1].ImageURL.URL = server.URL + "/file/image.png"
 	request.Messages = append(request.Messages, request.Messages[0])
 	before, _ := json.Marshal(request)
-	prepared, err := PrepareContext(context.Background(), request, Options{ImageDetail: "low"})
+	prepared, err := PrepareContext(context.Background(), request, Options{
+		ImageDetail: "low",
+		Images: ImageOptions{
+			BaseURL:     server.URL,
+			AccessToken: "image-token",
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +149,7 @@ func TestPrepareRejectsFailedOrInvalidLocalImages(t *testing.T) {
 			request := imageRequest("deepseek-flash")
 			request.Messages[0].MultiContent[1].ImageURL.URL = server.URL + "/file.png?token=private-secret"
 			parsed, _ := url.Parse(request.Messages[0].MultiContent[1].ImageURL.URL)
-			_, _, err := downloadLocalImage(context.Background(), parsed)
+			_, _, err := downloadLocalImage(context.Background(), parsed, "")
 			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "private-secret") {
 				t.Fatalf("unexpected local image error: %v", err)
 			}

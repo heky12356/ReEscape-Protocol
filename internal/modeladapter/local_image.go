@@ -22,6 +22,7 @@ var localImageClient = newLocalImageClient()
 // ImageOptions controls downloading and normalizing local, public and data images.
 type ImageOptions struct {
 	BaseURL         string
+	AccessToken     string
 	AttemptTimeout  time.Duration
 	TotalTimeout    time.Duration
 	FailureCooldown time.Duration
@@ -98,7 +99,7 @@ func (loader *localImageLoader) inline(ctx context.Context, source string) (prep
 		if len(source) > base64.StdEncoding.EncodedLen(maxLocalImageBytes)+256 {
 			return preparedImage{}, errors.New("image exceeds 10 MiB")
 		}
-		return loader.load(ctx, source, nil)
+		return loader.load(ctx, source, nil, "")
 	}
 	parsed, err := url.Parse(source)
 	if err != nil {
@@ -124,10 +125,14 @@ func (loader *localImageLoader) inline(ctx context.Context, source string) (prep
 		}
 	}
 	source = parsed.String()
-	return loader.load(ctx, source, parsed)
+	bearerToken := ""
+	if base != nil && base.Host != "" && parsed.Scheme == base.Scheme && strings.EqualFold(parsed.Host, base.Host) {
+		bearerToken = strings.TrimSpace(loader.options.AccessToken)
+	}
+	return loader.load(ctx, source, parsed, bearerToken)
 }
 
-func (loader *localImageLoader) load(ctx context.Context, source string, parsed *url.URL) (preparedImage, error) {
+func (loader *localImageLoader) load(ctx context.Context, source string, parsed *url.URL, bearerToken string) (preparedImage, error) {
 	if data, ok := loader.cache[source]; ok {
 		return data, nil
 	}
@@ -140,9 +145,12 @@ func (loader *localImageLoader) load(ctx context.Context, source string, parsed 
 	hasher := sha256.New()
 	io.WriteString(hasher, source)
 	fmt.Fprintf(hasher, "\x00gif-sampling-v1\x00%s\x00%d/%d/%d", loader.options.BaseURL, loader.options.AttemptTimeout, loader.options.TotalTimeout, loader.options.FailureCooldown)
+	if bearerToken != "" {
+		fmt.Fprintf(hasher, "\x00token=%x", sha256.Sum256([]byte(bearerToken)))
+	}
 	var key [32]byte
 	copy(key[:], hasher.Sum(nil))
-	data, err := loader.sharedDownload(ctx, key, source, parsed)
+	data, err := loader.sharedDownload(ctx, key, source, parsed, bearerToken)
 	if err != nil {
 		loader.failures[source] = err
 	} else {
@@ -151,7 +159,7 @@ func (loader *localImageLoader) load(ctx context.Context, source string, parsed 
 	return data, err
 }
 
-func (loader *localImageLoader) sharedDownload(ctx context.Context, key [32]byte, rawSource string, source *url.URL) (preparedImage, error) {
+func (loader *localImageLoader) sharedDownload(ctx context.Context, key [32]byte, rawSource string, source *url.URL, bearerToken string) (preparedImage, error) {
 	for {
 		imageFailures.Lock()
 		now := time.Now()
@@ -208,7 +216,7 @@ func (loader *localImageLoader) sharedDownload(ctx context.Context, key [32]byte
 				}
 			}
 		} else {
-			data, err = loader.downloadWithRetry(ctx, source)
+			data, err = loader.downloadWithRetry(ctx, source, bearerToken)
 		}
 		imageFailures.Lock()
 		entry.data, entry.err = data, err
@@ -226,14 +234,14 @@ func (loader *localImageLoader) sharedDownload(ctx context.Context, key [32]byte
 	}
 }
 
-func (loader *localImageLoader) downloadWithRetry(ctx context.Context, source *url.URL) (preparedImage, error) {
+func (loader *localImageLoader) downloadWithRetry(ctx context.Context, source *url.URL, bearerToken string) (preparedImage, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return preparedImage{}, err
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, loader.options.AttemptTimeout)
-		data, retry, err := downloadLocalImage(attemptCtx, source)
+		data, retry, err := downloadLocalImage(attemptCtx, source, bearerToken)
 		cancel()
 		if err == nil {
 			return data, nil
@@ -253,12 +261,15 @@ func (loader *localImageLoader) downloadWithRetry(ctx context.Context, source *u
 	return preparedImage{}, lastErr
 }
 
-func downloadLocalImage(ctx context.Context, source *url.URL) (preparedImage, bool, error) {
+func downloadLocalImage(ctx context.Context, source *url.URL, bearerToken string) (preparedImage, bool, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.String(), nil)
 	if err != nil {
 		return preparedImage{}, false, errors.New("cannot construct image request")
 	}
 	request.Header.Set("Accept", "image/*")
+	if bearerToken != "" {
+		request.Header.Set("Authorization", "Bearer "+bearerToken)
+	}
 	client := *localImageClient
 	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		sameOrigin := request.URL.Scheme == source.Scheme && strings.EqualFold(request.URL.Host, source.Host)
@@ -266,6 +277,9 @@ func downloadLocalImage(ctx context.Context, source *url.URL) (preparedImage, bo
 		publicRedirect := !isLocalImageURL(source) && !isLocalImageURL(request.URL) && (request.URL.Scheme == "http" || request.URL.Scheme == "https")
 		if len(via) >= 3 || (!sameOrigin && !localRedirect && !publicRedirect) {
 			return errImageRedirect
+		}
+		if !strings.EqualFold(request.URL.Host, source.Host) {
+			request.Header.Del("Authorization")
 		}
 		return nil
 	}

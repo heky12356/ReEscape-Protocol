@@ -14,6 +14,7 @@ func modelInputOptions() modeladapter.Options {
 		Rules: cfg.AiModelAdapters, LegacyImageInput: cfg.EnableVisionInput, ImageDetail: cfg.VisionImageDetail,
 		Images: modeladapter.ImageOptions{
 			BaseURL:         cfg.OneBotImageEndpoint(),
+			AccessToken:     cfg.Token,
 			AttemptTimeout:  time.Duration(cfg.OneBotImageAttemptTimeoutMs) * time.Millisecond,
 			TotalTimeout:    time.Duration(cfg.OneBotImageTotalTimeoutMs) * time.Millisecond,
 			FailureCooldown: time.Duration(cfg.OneBotImageFailureCooldownMs) * time.Millisecond,

@@ -71,13 +71,14 @@ type Config struct {
 	ProactiveUserMessageGraceMs int     // 用户消息保护窗口(毫秒)
 
 	// AI配置增强
-	AiTemperature    float32 // AI温度参数
-	AiMaxTokens      int     // 最大token数
-	AiTimeout        int     // AI请求超时(秒)
-	AiRetryCount     int     // AI请求重试次数
-	AiRateLimit      int     // AI请求速率限制(每分钟)
-	AiMaxConcurrency int     // AI同时在途请求上限
-	AiTopP           float32 // AI top_p参数
+	AiTemperature              float32 // AI温度参数
+	AiMaxTokens                int     // 最大token数
+	AiTimeout                  int     // AI请求超时(秒)
+	AiRetryCount               int     // AI请求重试次数
+	AiRateLimit                int     // AI请求速率限制(每分钟)
+	AiBackgroundMaxConcurrency int     // 后台模型任务并发上限，0 不限制
+	AiMaxConcurrency           int     // AI同时在途请求上限
+	AiTopP                     float32 // AI top_p参数
 
 	// 日志配置
 	LogLevel       string // 日志级别
@@ -123,6 +124,8 @@ type Config struct {
 	EnableLongTermMemory         bool // 自动提取明确的用户事实和偏好
 	EnableStyleLearning          bool // 持久表达学习与自动召回
 	GroupChat                    GroupChatConfig
+	GroupReplyConcurrency        int  // 每群回复并发，0 不限制
+	GroupReplyMergeWindowMs      int  // 同成员补充合并窗口
 	GroupDecisionTimeoutMs       int  // 群聊参与判断超时（毫秒）
 	EnableStyleObservation       bool // 语义观察普通对话、教学和反馈
 	StyleMinObservations         int  // 候选晋升需要的独立回合数
@@ -253,7 +256,8 @@ func init() {
 	config.AiTimeout = getIntEnv("AI_TIMEOUT", 30)
 	config.AiRetryCount = getIntEnv("AI_RETRY_COUNT", 3)
 	config.AiRateLimit = getIntEnv("AI_RATE_LIMIT", 20)
-	config.AiMaxConcurrency = getIntEnv("AI_MAX_CONCURRENCY", 4)
+	config.AiBackgroundMaxConcurrency = getIntEnv("AI_BACKGROUND_MAX_CONCURRENCY", 1)
+	config.AiMaxConcurrency = getIntEnv("AI_MAX_CONCURRENCY", 10)
 	config.AiTopP = float32(getFloatEnv("AI_TOP_P", 0.9))
 
 	if err := loadActiveAIProfileIntoConfig(); err != nil {

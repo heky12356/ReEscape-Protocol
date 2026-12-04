@@ -101,11 +101,22 @@ func TestGroupObserverPersistsSilentMessagesAndLearnsWhenDecisionFails(t *testin
 	if err = g.Observe(ctx, addressed); err != nil {
 		t.Fatal(err)
 	}
-	if err = g.processInteraction(ctx, nil, 551100); err == nil {
-		t.Fatal("expected unavailable reply runtime")
+	if err = g.processInteraction(ctx, nil, 551100); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := p.PendingGroupReplies(ctx, 551100, time.Now().Add(time.Hour))
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("mention was not queued: %+v %v", jobs, err)
+	}
+	if _, err = g.runQueuedReply(ctx, nil, jobs[0]); err == nil {
+		t.Fatal("expected unavailable runtime")
+	}
+	waiting, err := p.HasPendingGroupReplies(ctx, 551100)
+	if err != nil || !waiting {
+		t.Fatal("generation failure consumed queued mention", err)
 	}
 	retryProgress, err := p.GroupProgress(ctx, 551100)
-	if err != nil || retryProgress.DecidedThrough != 0 {
+	if err != nil || retryProgress.DecidedThrough == 0 {
 		t.Fatal("generation failure consumed pending addressed messages", retryProgress, err)
 	}
 	unknownEvents, _ := p.GroupEvents(ctx, 999, 0, 0)

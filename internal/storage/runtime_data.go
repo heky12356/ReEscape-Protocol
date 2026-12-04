@@ -97,7 +97,7 @@ func (p *Persistence) SaveGroupProgress(ctx context.Context, id int64, v GroupPr
 // SaveGroupDecisionProgress updates only the participation cursor. Learning
 // runs in an independent worker and must not be overwritten by a stale snapshot.
 func (p *Persistence) SaveGroupDecisionProgress(ctx context.Context, id int64, v GroupProgress) error {
-	_, err := p.ExecWrite(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,0,?, '',?,?) ON CONFLICT(group_id) DO UPDATE SET decided_through=excluded.decided_through,last_decided=excluded.last_decided,last_replied=excluded.last_replied`, id, v.DecidedThrough, formatOptionalTime(v.LastDecided), formatOptionalTime(v.LastReplied))
+	_, err := p.ExecWrite(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,0,?, '',?,?) ON CONFLICT(group_id) DO UPDATE SET decided_through=excluded.decided_through,last_decided=excluded.last_decided,last_replied=MAX(last_replied,excluded.last_replied)`, id, v.DecidedThrough, formatOptionalTime(v.LastDecided), formatOptionalTime(v.LastReplied))
 	return err
 }
 

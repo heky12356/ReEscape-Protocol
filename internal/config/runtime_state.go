@@ -35,6 +35,9 @@ func validateConfig(cfg *Config) error {
 	if cfg == nil {
 		return fmt.Errorf("config is nil")
 	}
+	if cfg.AiBackgroundMaxConcurrency < 0 || cfg.GroupReplyConcurrency < 0 || cfg.GroupReplyMergeWindowMs < 0 {
+		return fmt.Errorf("model background and group reply limits must be >= 0")
+	}
 	if err := validateOneBotImages(cfg); err != nil {
 		return err
 	}
@@ -117,13 +120,13 @@ func changedScopes(before, after *Config) []ConfigScope {
 		return []ConfigScope{ScopeBot, ScopeModel, ScopeSkill, ScopeLogging, ScopeRuntime, ScopeStorage}
 	}
 	result := make([]ConfigScope, 0, 6)
-	groupChanged := !reflect.DeepEqual(before.GroupChat, after.GroupChat) || before.GroupDecisionTimeoutMs != after.GroupDecisionTimeoutMs
+	groupChanged := !reflect.DeepEqual(before.GroupChat, after.GroupChat) || before.GroupDecisionTimeoutMs != after.GroupDecisionTimeoutMs || before.GroupReplyConcurrency != after.GroupReplyConcurrency || before.GroupReplyMergeWindowMs != after.GroupReplyMergeWindowMs
 	contextChanged := !reflect.DeepEqual([]any{before.ContextWindowTokens, before.ContextCompactRatio, before.ContextSummaryTokens, before.EnableLongTermMemory, before.EnableStyleLearning}, []any{after.ContextWindowTokens, after.ContextCompactRatio, after.ContextSummaryTokens, after.EnableLongTermMemory, after.EnableStyleLearning})
 	contextChanged = contextChanged || !reflect.DeepEqual([]any{before.EnableStyleObservation, before.StyleMinObservations, before.StyleAnalysisTimeoutSeconds}, []any{after.EnableStyleObservation, after.StyleMinObservations, after.StyleAnalysisTimeoutSeconds})
 	if before.OneBotWSURL != after.OneBotWSURL || !reflect.DeepEqual([]any{before.Hostadd, before.WsPort, before.HttpPort, before.TargetId, before.Token, before.AdminListenHost, before.AdminAPIKey, before.AdminCookieSecure, before.AdminCORSOrigins, before.OneBotDialTimeoutMs, before.OneBotReconnectInitialMs, before.OneBotReconnectMaxMs, before.OneBotHeartbeatIntervalMs, before.OneBotReadTimeoutMs, before.ShutdownTimeoutMs}, []any{after.Hostadd, after.WsPort, after.HttpPort, after.TargetId, after.Token, after.AdminListenHost, after.AdminAPIKey, after.AdminCookieSecure, after.AdminCORSOrigins, after.OneBotDialTimeoutMs, after.OneBotReconnectInitialMs, after.OneBotReconnectMaxMs, after.OneBotHeartbeatIntervalMs, after.OneBotReadTimeoutMs, after.ShutdownTimeoutMs}) {
 		result = append(result, ScopeBot)
 	}
-	if !reflect.DeepEqual([]any{before.AiKEY, before.AiBaseUrl, before.AiModel, before.AiReplyModel, before.AiMemoryModel, before.AiPlannerModel, before.AiProfile, before.AiConfigFile, before.AiTemperature, before.AiMaxTokens, before.AiTimeout, before.AiRetryCount, before.AiRateLimit, before.AiMaxConcurrency, before.AiTopP, before.EnableWebTools, before.WebSearchProvider, before.WebSearchEndpoint, before.WebSearchAPIKey}, []any{after.AiKEY, after.AiBaseUrl, after.AiModel, after.AiReplyModel, after.AiMemoryModel, after.AiPlannerModel, after.AiProfile, after.AiConfigFile, after.AiTemperature, after.AiMaxTokens, after.AiTimeout, after.AiRetryCount, after.AiRateLimit, after.AiMaxConcurrency, after.AiTopP, after.EnableWebTools, after.WebSearchProvider, after.WebSearchEndpoint, after.WebSearchAPIKey}) {
+	if !reflect.DeepEqual([]any{before.AiKEY, before.AiBaseUrl, before.AiModel, before.AiReplyModel, before.AiMemoryModel, before.AiPlannerModel, before.AiProfile, before.AiConfigFile, before.AiTemperature, before.AiMaxTokens, before.AiTimeout, before.AiRetryCount, before.AiRateLimit, before.AiMaxConcurrency, before.AiBackgroundMaxConcurrency, before.AiTopP, before.EnableWebTools, before.WebSearchProvider, before.WebSearchEndpoint, before.WebSearchAPIKey}, []any{after.AiKEY, after.AiBaseUrl, after.AiModel, after.AiReplyModel, after.AiMemoryModel, after.AiPlannerModel, after.AiProfile, after.AiConfigFile, after.AiTemperature, after.AiMaxTokens, after.AiTimeout, after.AiRetryCount, after.AiRateLimit, after.AiMaxConcurrency, after.AiBackgroundMaxConcurrency, after.AiTopP, after.EnableWebTools, after.WebSearchProvider, after.WebSearchEndpoint, after.WebSearchAPIKey}) {
 		result = append(result, ScopeModel)
 	}
 	if !reflect.DeepEqual(before.AiModelAdapters, after.AiModelAdapters) && !containsScope(result, ScopeModel) {

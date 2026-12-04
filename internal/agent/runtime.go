@@ -333,6 +333,9 @@ func (r *Runtime) buildMessages(turn *TurnContext) []openai.ChatCompletionMessag
 	conversation, checkpoint := state.GetManager().WorkingHistory(turn.SessionID())
 	if turn.frozenHistory != nil {
 		conversation = append([]openai.ChatCompletionMessage(nil), turn.frozenHistory...)
+		if turn.frozenCheckpoint != nil {
+			checkpoint = *turn.frozenCheckpoint
+		}
 	}
 	conversation, _ = selectConversationBeforeTurn(conversation, turn)
 	return r.messagesWithHistory(turn, conversation, checkpoint)

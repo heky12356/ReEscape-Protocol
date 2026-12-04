@@ -1411,8 +1411,8 @@ func validateUpdateRequest(req updateConfigRequest) error {
 	if req.AIRateLimit <= 0 {
 		return fmt.Errorf("aiRateLimit must be > 0")
 	}
-	if req.AIMaxConcurrency <= 0 {
-		return fmt.Errorf("aiMaxConcurrency must be > 0")
+	if req.AIMaxConcurrency < 0 {
+		return fmt.Errorf("aiMaxConcurrency must be >= 0")
 	}
 	if req.AITemperature < 0 || req.AITemperature > 2 {
 		return fmt.Errorf("aiTemperature must be in [0,2]")

@@ -385,7 +385,7 @@ export function AIConfigPage({ panel }) {
             label="Max Concurrent"
             type="number"
             value={cfg.aiMaxConcurrency}
-            hint="同时在途的上游模型请求上限；不同会话可以排队但不会无限并发。"
+            hint="同时在途的上游模型请求上限；默认 10，0 表示无限制。回复优先，后台任务单独限流。"
             onChange={(v) => updateField(panel, "aiMaxConcurrency", v)}
           />
         </div>

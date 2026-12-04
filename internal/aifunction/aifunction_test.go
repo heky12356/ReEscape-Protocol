@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	openai "github.com/sashabaranov/go-openai"
 	"project-yume/internal/config"
@@ -103,30 +102,21 @@ func TestTokenBucketWaitHonorsContext(t *testing.T) {
 }
 
 func TestAIConcurrencyLimiterHonorsCapacityAndContext(t *testing.T) {
-	limiter := newAIConcurrencyLimiter(1)
-	if limiter == nil || cap(limiter) != 1 {
-		t.Fatalf("unexpected limiter: %#v", limiter)
-	}
-	ResetAIConcurrencyLimiter()
-	aiConcurrencyLimiterMu.Lock()
-	aiConcurrencyLimiter = limiter
-	aiConcurrencyLimiterOnce.Do(func() {})
-	aiConcurrencyLimiterMu.Unlock()
-	t.Cleanup(ResetAIConcurrencyLimiter)
-
-	release, err := acquireAIConcurrency(context.Background(), time.Second)
+	gate := newConcurrencyGate(1, 1)
+	release, err := gate.acquire(context.Background(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err = acquireAIConcurrency(ctx, time.Second); !errors.Is(err, context.Canceled) {
-		t.Fatalf("wait error = %v, want context canceled", err)
+	if _, err = gate.acquire(ctx, false); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
 	}
 	release()
-	nextRelease, err := acquireAIConcurrency(context.Background(), time.Second)
+	release, err = gate.acquire(context.Background(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	nextRelease()
+	release()
+	release() // Releases are idempotent.
 }

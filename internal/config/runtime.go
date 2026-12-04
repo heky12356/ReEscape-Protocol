@@ -77,6 +77,7 @@ func ReloadRuntimeConfig() (err error) {
 	config.OneBotImageFailureCooldownMs = getIntEnv("ONEBOT_IMAGE_FAILURE_COOLDOWN_MS", config.OneBotImageFailureCooldownMs)
 	config.AiProfile = getStringEnv("AI_PROFILE", config.AiProfile)
 	config.AiConfigFile = GetAIConfigFilePath()
+	config.AiBackgroundMaxConcurrency = getIntEnv("AI_BACKGROUND_MAX_CONCURRENCY", 1)
 
 	if v := os.Getenv("TARGETID"); v != "" {
 		if parsed, err := strconv.ParseInt(v, 10, 64); err == nil {

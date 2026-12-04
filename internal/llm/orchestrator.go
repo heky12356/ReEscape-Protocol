@@ -8,6 +8,7 @@ import (
 
 	"project-yume/internal/config"
 	"project-yume/internal/modeladapter"
+	"project-yume/internal/modelqueue"
 	"project-yume/internal/utils"
 
 	openai "github.com/sashabaranov/go-openai"
@@ -75,6 +76,9 @@ func (o *Orchestrator) Complete(ctx context.Context, task Task, request openai.C
 		return Result{}, fmt.Errorf("LLM orchestrator is not configured")
 	}
 	task = normalizeTask(task)
+	if !modelqueue.HasPriority(ctx) && task != TaskReply {
+		ctx = modelqueue.Background(ctx)
+	}
 	if strings.TrimSpace(request.Model) == "" {
 		request.Model = o.Model(task)
 	}

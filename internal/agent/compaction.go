@@ -44,12 +44,41 @@ func (r *Runtime) prepareMessages(ctx context.Context, turn *TurnContext, defini
 	history, checkpoint := sm.WorkingHistory(turn.SessionID())
 	if turn.frozenHistory != nil {
 		history = append([]openai.ChatCompletionMessage(nil), turn.frozenHistory...)
+		if turn.frozenCheckpoint != nil {
+			checkpoint = *turn.frozenCheckpoint
+		}
 	}
-	history, _ = selectConversationBeforeTurn(history, turn)
+	if before, _ := selectConversationBeforeTurn(history, turn); len(before) >= checkpoint.Through {
+		history = before
+	}
 	if checkpoint.Through < 0 || checkpoint.Through > len(history) {
 		return nil, fmt.Errorf("invalid working-context cursor")
 	}
 	budget := requestContextBudget()
+	if turn.GroupID() > 0 && turn.frozenCheckpoint != nil && !turn.compacting {
+		// Group replies never wait for the asynchronous persistent summarizer.
+		// At the hard limit, omit oldest raw context in this request only.
+		local := checkpoint
+		if estimateRequestTokens(r.messagesWithHistory(turn, history, local), definitions) > budget.hard {
+			local.Summary += "\n[部分尚未压缩的旧消息因本轮上下文预算暂时省略；不要猜测缺失内容。]"
+			low, high := local.Through, len(history)
+			for low < high {
+				mid := (low + high) / 2
+				candidate := local
+				candidate.Through = mid
+				if estimateRequestTokens(r.messagesWithHistory(turn, history, candidate), definitions) > budget.hard {
+					low = mid + 1
+				} else {
+					high = mid
+				}
+			}
+			local.Through = low
+			if estimateRequestTokens(r.messagesWithHistory(turn, history, local), definitions) > budget.hard {
+				return nil, fmt.Errorf("fixed prompt or current input exceeds context window")
+			}
+		}
+		return r.messagesWithHistory(turn, history, local), nil
+	}
 	for {
 		messages := r.messagesWithHistory(turn, history, checkpoint)
 		size := estimateRequestTokens(messages, definitions)

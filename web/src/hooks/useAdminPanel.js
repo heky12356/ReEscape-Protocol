@@ -14,7 +14,7 @@ const defaultConfig = {
   aiTimeout: 30,
   aiRetryCount: 3,
   aiRateLimit: 20,
-  aiMaxConcurrency: 4,
+  aiMaxConcurrency: 10,
   aiTopP: 0.9,
   aiPromptRaw: "",
   allowCharacterIdentityExplanation: false,

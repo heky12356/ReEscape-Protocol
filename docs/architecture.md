@@ -25,7 +25,7 @@ OneBot event
 - `internal/admin`：配置、日志、健康检查和指标接口
 - `web`：管理后台前端
 
-SQLite 的 `snapshots` 保留 Manager 的完整状态快照；Session/Intent/OpenLoop 与聊天消息是派生读模型，Delivery 来源于事实事件。schema 5 继续使用 `conversation_messages` 按会话与序号索引，消息分页独立于完整 Session payload；`conversation_revisions` 记录单个会话聊天内容版本。重复保存不重复消息，删除会话会清理派生聊天。
+SQLite 的 `snapshots` 保留 Manager 的完整状态快照；Session/Intent/OpenLoop 与聊天消息是派生读模型，Delivery 来源于事实事件。schema 6 继续使用 `conversation_messages` 按会话与序号索引，消息分页独立于完整 Session payload；`conversation_revisions` 记录单个会话聊天内容版本。重复保存不重复消息，删除会话会清理派生聊天。
 
 运行时使用一个 writer goroutine、独立的单连接写库句柄和最多 4 个连接的只读池。`Persistence.Database()` 只允许查询；消息、事件、请求审计、产物、管理任务和快照通过 `Write` / `ExecWrite` 提交。writer 队列默认容纳 256 项，待处理数据按 32 MiB 预算背压；单个超大任务独占该预算。所有连接在创建时配置 busy timeout 与外键，读连接额外设置只读限制。
 
@@ -43,7 +43,7 @@ ReAct Runtime 是消息处理的唯一主链路。关闭 `ENABLE_REACT_AGENT` �
 
 同一会话的新消息登记与最终 WebSocket 写出通过会话锁排序。发送队列中的消息仍可取消，出队写出前会检查 context 和版本；成功写出给 OneBot 即视为客户已收到。新消息不会抹掉已写出的片段，只会取消剩余片段。OneBot 回执用于记录消息 ID 和明确的失败；回执缺失不撤销成功写出，也不自动重发该片段。
 
-处理器同步完成入站登记、revision 分配、完整用户历史追加和固定的接收顺序，再启动模型 generation。不同私聊或群聊 session 可以同时生成；新消息取消同 session 的旧 generation。即使供应商忽略取消并在之后返回旧结果，revision、会话锁和 `WriteUserReply` 提交门禁也会阻止旧回复进入历史或发送。AI 上游请求另受 `AI_MAX_CONCURRENCY` 在途信号量和 RPM 桶共同限制。
+处理器同步完成入站登记、revision 分配、完整用户历史追加和固定的接收顺序，再启动模型 generation。不同私聊 session 可以同时生成；私聊新消息取消同 session 的旧 generation。群聊明确 @ 使用持久化成员队列，同群不同成员共享 session 但使用独立历史与摘要快照并发生成，同成员串行，短时间补充合并；完成后仅在投递阶段使用群级锁。后台摘要独立执行，通过版本和前缀检查提交。即使供应商忽略取消并在之后返回旧结果，revision、会话锁和 `WriteUserReply` 提交门禁也会阻止旧回复进入历史或发送。AI 上游请求另受 `AI_MAX_CONCURRENCY` 优先调度器和 RPM 桶共同限制，0 表示不限制模型并发；后台任务有独立上限并为回复保留容量。
 
 处理器按版本结束用户轮次，旧轮结束不会清除后续消息的 pending 标记。被新消息取代的生成记录为 `user_turn_superseded`，不作为模型故障处理。
 

@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"encoding/json"
 	openai "github.com/sashabaranov/go-openai"
 	"strings"
 	"time"
 
 	"project-yume/internal/model"
 	"project-yume/internal/skill"
+	"project-yume/internal/state"
 )
 
 type Trigger string
@@ -53,10 +55,13 @@ type TurnContext struct {
 	automaticMemorySet         bool
 	usedStyleIDs               []string
 	frozenHistory              []openai.ChatCompletionMessage
+	frozenCheckpoint           *state.WorkingContext
+	compacting                 bool
 }
 
 type TurnInput struct {
 	HistorySnapshot            []openai.ChatCompletionMessage
+	WorkingContextSnapshot     *state.WorkingContext
 	RequestID                  string
 	TurnID                     string
 	SessionID                  string
@@ -96,7 +101,19 @@ func NewTurnContext(input TurnInput) *TurnContext {
 	if input.Actor == "" {
 		input.Actor = ActorUser
 	}
+	if input.HistorySnapshot != nil {
+		data, _ := json.Marshal(input.HistorySnapshot)
+		var frozen []openai.ChatCompletionMessage
+		_ = json.Unmarshal(data, &frozen)
+		input.HistorySnapshot = frozen
+	}
+	var checkpoint *state.WorkingContext
+	if input.WorkingContextSnapshot != nil {
+		value := *input.WorkingContextSnapshot
+		checkpoint = &value
+	}
 	return &TurnContext{
+		frozenCheckpoint:           checkpoint,
 		frozenHistory:              input.HistorySnapshot,
 		requestID:                  input.RequestID,
 		turnID:                     firstNonEmpty(input.TurnID, input.RequestID),

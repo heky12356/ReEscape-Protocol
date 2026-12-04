@@ -101,6 +101,11 @@ func (c GroupChatConfig) Excludes(id int64) bool {
 }
 
 func loadGroupChatConfig(cfg *Config) error {
+	cfg.GroupReplyConcurrency = getIntEnv("GROUP_REPLY_CONCURRENCY", 10)
+	cfg.GroupReplyMergeWindowMs = getIntEnv("GROUP_REPLY_MERGE_WINDOW_MS", 1000)
+	if cfg.GroupReplyConcurrency < 0 || cfg.GroupReplyMergeWindowMs < 0 {
+		return fmt.Errorf("group reply concurrency and merge window must be >= 0")
+	}
 	cfg.GroupDecisionTimeoutMs = getIntEnv("GROUP_DECISION_TIMEOUT_MS", 120000)
 	value, err := ParseGroupChatConfig(getStringEnv("GROUP_CHAT_CONFIG", ""))
 	if err == nil {

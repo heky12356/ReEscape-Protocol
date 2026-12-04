@@ -21,7 +21,13 @@
 
 ## AI 和角色
 
-`AI_CONFIG_FILE` 指向 profile 文件，`AI_PROFILE` 选择 active profile。profile 中维护 `aiBaseUrl`、`aiModel`、`aiKey`、温度、token 上限、超时、每分钟请求上限和 `aiMaxConcurrency` 同时在途请求上限。环境变量 `AI_MAX_CONCURRENCY` 默认 `4`，旧 profile 缺少该字段时自动使用默认值。
+`AI_CONFIG_FILE` 指向 profile 文件，`AI_PROFILE` 选择 active profile。profile 中维护 `aiBaseUrl`、`aiModel`、`aiKey`、温度、token 上限、超时、每分钟请求上限和 `aiMaxConcurrency` 同时在途请求上限。环境变量 `AI_MAX_CONCURRENCY` 默认 `10`，旧 profile 缺少该字段时自动使用默认值；显式配置 `aiMaxConcurrency: 0` 表示不限制并发。已有 profile 中的显式值保持不变，且优先于环境变量。
+
+- `AI_BACKGROUND_MAX_CONCURRENCY`：学习、参与判断和后台摘要共用的模型并发上限，默认 `1`，`0` 表示不单独限制；全局上限大于 1 时后台最多占满前 N−1 个名额，为回复保留至少一个。等待中的回复优先获得空闲名额，已发出的请求不会被抢占。
+- `GROUP_REPLY_CONCURRENCY`：每群明确 @ / 引用回复的并发任务数，默认 `10`，`0` 不限制。全局模型并发限制与 RPM 限流仍然生效。
+- `GROUP_REPLY_MERGE_WINDOW_MS`：同成员连续补充的合并窗口，默认 `1000` 毫秒；待处理任务静默满该窗口后可领取，`0` 关闭合并。已经运行的任务不改写，新的明确 @ 或窗口内补充进入该成员的下一轮。
+
+上述三个调度配置支持通过环境文件重载。所有并发上限接受非负整数，没有程序固定的最大值。
 
 `CHARACTER` 选择 `config/character/<name>.json`。角色文件负责身份、语气、边界和示例回复，不承担工具权限策略。
 

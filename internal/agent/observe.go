@@ -8,6 +8,8 @@ import (
 
 func (r *Runtime) CompactObservedContext(ctx context.Context, turn *TurnContext) error {
 	ctx = llm.WithRequestScope(ctx, turn.SessionID(), turn.TurnID())
-	_, err := r.prepareMessages(ctx, turn, nil)
+	observed := *turn
+	observed.compacting = true
+	_, err := r.prepareMessages(ctx, &observed, nil)
 	return err
 }

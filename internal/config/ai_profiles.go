@@ -27,6 +27,17 @@ type AIProfile struct {
 	AITopP           float32             `json:"aiTopP"`
 }
 
+// UnmarshalJSON distinguishes a missing limit (default 10) from explicit zero (unlimited).
+func (p *AIProfile) UnmarshalJSON(data []byte) error {
+	type plain AIProfile
+	value := plain{AIMaxConcurrency: 10}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = AIProfile(value)
+	return nil
+}
+
 type AIProfileSet struct {
 	Active   string               `json:"active"`
 	Profiles map[string]AIProfile `json:"profiles"`
@@ -199,8 +210,8 @@ func ValidateAIProfile(profile AIProfile) error {
 	if profile.AIRateLimit <= 0 {
 		return fmt.Errorf("aiRateLimit must be > 0")
 	}
-	if profile.AIMaxConcurrency <= 0 {
-		return fmt.Errorf("aiMaxConcurrency must be > 0")
+	if profile.AIMaxConcurrency < 0 {
+		return fmt.Errorf("aiMaxConcurrency must be >= 0")
 	}
 	if profile.AITemperature < 0 || profile.AITemperature > 2 {
 		return fmt.Errorf("aiTemperature must be in [0,2]")
@@ -311,9 +322,6 @@ func normalizeAIProfile(profile AIProfile) AIProfile {
 	}
 	if profile.AIRateLimit <= 0 {
 		profile.AIRateLimit = 20
-	}
-	if profile.AIMaxConcurrency <= 0 {
-		profile.AIMaxConcurrency = 4
 	}
 	if profile.AITopP < 0 {
 		profile.AITopP = 0.9

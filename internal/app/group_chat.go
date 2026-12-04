@@ -17,6 +17,7 @@ import (
 	"project-yume/internal/llmcontent"
 	"project-yume/internal/memory"
 	"project-yume/internal/model"
+	"project-yume/internal/modelqueue"
 	"project-yume/internal/service"
 	"project-yume/internal/state"
 	"project-yume/internal/storage"
@@ -28,17 +29,22 @@ import (
 
 // Observation is a synchronous SQLite append; all model work happens elsewhere.
 type GroupChatManager struct {
-	persistence   *storage.Persistence
-	runtime       *agent.RuntimeHandle
-	events        eventlog.Store
-	orchestrator  func() *llm.Orchestrator
-	mu            sync.Mutex
-	hydrated      map[int64]bool
-	busy          map[int64]bool
-	attempts      map[int64]time.Time
-	replyRetries  map[int64]groupReplyRetry
-	learningBusy  map[int64]bool
-	learnAttempts map[int64]time.Time
+	persistence     *storage.Persistence
+	runtime         *agent.RuntimeHandle
+	events          eventlog.Store
+	orchestrator    func() *llm.Orchestrator
+	mu              sync.Mutex
+	hydrated        map[int64]bool
+	busy            map[int64]bool
+	attempts        map[int64]time.Time
+	replyRetries    map[int64]groupReplyRetry
+	learningBusy    map[int64]bool
+	learnAttempts   map[int64]time.Time
+	replyActive     map[int64]int
+	memberBusy      map[[2]int64]bool
+	deliveryLocks   map[int64]chan struct{}
+	compactBusy     map[int64]bool
+	compactAttempts map[int64]time.Time
 }
 
 type groupReplyRetry struct {
@@ -79,6 +85,8 @@ func NewGroupChatManager(p *storage.Persistence, r *agent.RuntimeHandle, events 
 		persistence: p, runtime: r, events: events,
 		hydrated: map[int64]bool{}, busy: map[int64]bool{}, attempts: map[int64]time.Time{},
 		learningBusy: map[int64]bool{}, learnAttempts: map[int64]time.Time{},
+		replyActive: map[int64]int{}, memberBusy: map[[2]int64]bool{}, deliveryLocks: map[int64]chan struct{}{},
+		compactBusy: map[int64]bool{}, compactAttempts: map[int64]time.Time{},
 	}
 }
 
@@ -172,7 +180,11 @@ func (g *GroupChatManager) snapshot(ctx context.Context, id int64) ([]storage.Gr
 }
 
 func (g *GroupChatManager) Run(ctx context.Context, conn *websocket.Conn) {
-	ticker := time.NewTicker(time.Second)
+	if err := g.persistence.RecoverGroupReplies(ctx); err != nil {
+		utils.Error("recover group replies: %v", err)
+		return
+	}
+	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	var pending sync.WaitGroup
 	defer pending.Wait()
@@ -184,6 +196,15 @@ func (g *GroupChatManager) Run(ctx context.Context, conn *websocket.Conn) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			for _, policy := range config.GetConfig().GroupChat.Groups {
+				if !policy.Observe {
+					continue
+				}
+				if err := g.dispatchReplies(ctx, conn, policy.ID, &pending); err != nil && ctx.Err() == nil {
+					utils.Warn("group %d reply dispatch: %v", policy.ID, err)
+				}
+				g.scheduleCompaction(ctx, policy.ID, &pending)
+			}
 			for _, policy := range config.GetConfig().GroupChat.Groups {
 				if !policy.Observe {
 					continue
@@ -260,22 +281,32 @@ func (g *GroupChatManager) processInteraction(ctx context.Context, conn *websock
 	if err != nil {
 		return err
 	}
-	sid := state.GroupSessionID(id)
+	// Mentions use a durable queue independent of the autonomous decision cursor.
+	if err := g.persistence.QueueGroupReplies(ctx, id, events, time.Duration(cfg.GroupReplyMergeWindowMs)*time.Millisecond); err != nil {
+		return err
+	}
+	own := map[int64]bool{}
+	for _, e := range events {
+		if e.Role == "assistant" && e.MessageID != 0 {
+			own[e.MessageID] = true
+		}
+	}
+	for _, e := range events {
+		if e.Sequence > progress.DecidedThrough && groupEventAddressed(e, own) {
+			progress.DecidedThrough = events[len(events)-1].Sequence
+			return g.persistence.SaveGroupDecisionProgress(ctx, id, progress)
+		}
+	}
+	waiting, err := g.persistence.HasPendingGroupReplies(ctx, id)
+	if err != nil || waiting {
+		return err
+	}
 	o := llm.NewDefaultOrchestrator()
 	if g.orchestrator != nil {
 		o = g.orchestrator()
 	}
 	now := time.Now()
-	progress, decisionErr := g.decideReply(ctx, conn, o, id, events, history, progress, now)
-	// Silent groups use the same threshold-based context compression as replies.
-	runtime := g.runtime.Get()
-	if runtime != nil {
-		last := events[len(events)-1]
-		turn := agent.NewTurnContext(agent.TurnInput{SessionID: sid, TurnID: fmt.Sprintf("group-context:%d", last.Sequence), UserID: last.UserID, GroupID: id, ChatType: 0, Message: groupEventText(last), Parts: last.Parts, HistorySnapshot: history})
-		if err := runtime.CompactObservedContext(ctx, turn); err != nil {
-			return errors.Join(decisionErr, err)
-		}
-	}
+	_, decisionErr := g.decideReply(modelqueue.Background(ctx), conn, o, id, events, history, progress, now)
 	return errors.Join(decisionErr, state.GetManager().Flush())
 }
 
@@ -433,7 +464,7 @@ func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orche
 	return storage.GroupEvent{}, participationOutcome{}, fmt.Errorf("invalid participation target")
 }
 
-func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id int64, target storage.GroupEvent, events []storage.GroupEvent, history []openai.ChatCompletionMessage, forced bool, outcome participationOutcome) (bool, error) {
+func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id int64, target storage.GroupEvent, events []storage.GroupEvent, history []openai.ChatCompletionMessage, forced bool, outcome participationOutcome, jobs ...*storage.GroupReplyJob) (bool, error) {
 	policy, allowed := config.GetConfig().GroupChat.Policy(id)
 	if !allowed || !policy.Observe {
 		return false, nil
@@ -444,6 +475,7 @@ func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id i
 	}
 	turnID := utils.NewRequestID("group-reply")
 	sid := state.GroupSessionID(id)
+	history, checkpoint := state.GetManager().WorkingHistory(sid)
 	previousUser, previousAssistant, previousInteraction := groupPreviousMessageTimes(events, target.Sequence)
 	turn := agent.NewTurnContext(agent.TurnInput{
 		RequestID:                  turnID,
@@ -460,8 +492,11 @@ func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id i
 		PreviousInteractionAt:      previousInteraction,
 		ReplyGuidance:              buildParticipationReplyGuidance(outcome, forced),
 		HistorySnapshot:            history,
+		WorkingContextSnapshot:     &checkpoint,
+		StartedAt:                  target.At,
+		EndedAt:                    target.At,
 	})
-	result, err := runtime.RunTurn(ctx, turn)
+	result, err := runtime.RunTurn(modelqueue.Foreground(ctx), turn)
 	if len(result.Events) > 0 && g.events != nil {
 		err = errors.Join(err, g.events.Append(context.WithoutCancel(ctx), result.Events...))
 	}
@@ -508,13 +543,25 @@ func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id i
 	if outcome.MaxSegments > 0 {
 		deliveryRequest.Segments = capStructuredReplySegments(deliveryRequest.Segments, outcome.MaxSegments)
 	}
+	unlock, err := g.lockGroupDelivery(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if len(jobs) > 0 && jobs[0] != nil {
+		if err := g.persistence.MarkGroupReplySending(ctx, jobs[0].ID); err != nil {
+			return false, err
+		}
+	}
 	delivery := service.DeliverTurnReply(ctx, conn, deliveryRequest)
 	var deliveryEventErr error
 	if g.events != nil {
 		deliveryEventErr = g.events.Append(context.WithoutCancel(ctx), deliveryEvents(delivery, target.UserID)...)
 	}
 	if delivery.DeliveredCount == 0 {
-		return true, errors.Join(deliveryEventErr, fmt.Errorf("group delivery failed: %s", delivery.Error))
+		// A shutdown before any socket write is safe to retry after restart.
+		attempted := delivery.FirstCommitted || delivery.Status != service.DeliveryResultCancelled
+		return attempted, errors.Join(deliveryEventErr, fmt.Errorf("group delivery failed (%s): %s", delivery.Status, delivery.Error))
 	}
 	// Only confirmed actual sends become assistant history or feedback targets.
 	g.mu.Lock()
@@ -692,6 +739,17 @@ func (g *GroupChatManager) decideReply(ctx context.Context, conn *websocket.Conn
 		outcome.MaxSegments = 1
 	}
 	participate := outcome.Participate
+	if participate && target.Role == "user" && !forced {
+		if !g.tryStartGroupReply(id, target.UserID) {
+			return progress, nil
+		}
+		defer func() {
+			g.mu.Lock()
+			delete(g.memberBusy, [2]int64{id, target.UserID})
+			g.replyActive[id]--
+			g.mu.Unlock()
+		}()
+	}
 	previousCursor := progress.DecidedThrough
 	progress.DecidedThrough = events[len(events)-1].Sequence
 	// Persist the claim before sending: a reconnect cannot replay an uncertain send.

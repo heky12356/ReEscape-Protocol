@@ -3,7 +3,6 @@ package aifunction
 import (
 	"context"
 	"sync"
-	"time"
 
 	"project-yume/internal/config"
 	"project-yume/internal/modelqueue"
@@ -128,8 +127,6 @@ func ResetAIConcurrencyLimiter() {
 	aiConcurrencyLimiterOnce = sync.Once{}
 }
 
-func acquireAIConcurrency(ctx context.Context, timeout time.Duration) (func(), error) {
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	return getAIConcurrencyLimiter().acquire(waitCtx, modelqueue.IsBackground(ctx))
+func acquireAIConcurrency(ctx context.Context) (func(), error) {
+	return getAIConcurrencyLimiter().acquire(ctx, modelqueue.IsBackground(ctx))
 }

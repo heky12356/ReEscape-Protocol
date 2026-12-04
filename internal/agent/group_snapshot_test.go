@@ -44,6 +44,38 @@ func TestGroupSnapshotKeepsCheckpointAndDoesNotWaitForSummary(t *testing.T) {
 	}
 }
 
+func TestPrivateTurnUsesSnapshotAndQueuesCompactionInBackground(t *testing.T) {
+	r, p := setupCompactionTest(t)
+	sm := state.GetManager()
+	sid := "private:4242"
+	sm.EnsureSession(sid, 4242, 0, 1)
+	for range 20 {
+		sm.RecordUserTurn(sid, openai.ChatCompletionMessage{Role: "user", Content: strings.Repeat("old-private-context-", 600)}, time.Now())
+	}
+	history, checkpoint := sm.WorkingHistory(sid)
+	turn := NewTurnContext(TurnInput{
+		SessionID: sid, UserID: 4242, ChatType: 1, Message: "current-private-question",
+		HistorySnapshot: history, WorkingContextSnapshot: &checkpoint,
+	})
+	messages, err := r.prepareMessages(context.Background(), turn, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.requests) != 0 {
+		t.Fatal("foreground private reply synchronously requested compaction")
+	}
+	if estimateRequestTokens(messages, nil) > requestContextBudget().hard {
+		t.Fatal("foreground private request exceeded hard limit")
+	}
+	if !r.ScheduleContextCompaction(turn) {
+		t.Fatal("background compaction was not admitted")
+	}
+	r.WaitBackground()
+	if len(p.requests) == 0 || sm.GetWorkingContext(sid).Through == 0 {
+		t.Fatal("background private compaction did not commit a checkpoint")
+	}
+}
+
 func TestTurnSnapshotDeepCopiesMultimodalHistory(t *testing.T) {
 	history := []openai.ChatCompletionMessage{{Role: "user", MultiContent: []openai.ChatMessagePart{{Type: openai.ChatMessagePartTypeImageURL, ImageURL: &openai.ChatMessageImageURL{URL: "original"}}}}}
 	checkpoint := state.WorkingContext{Summary: "original"}

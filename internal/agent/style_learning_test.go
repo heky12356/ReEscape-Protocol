@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,15 +18,33 @@ import (
 )
 
 type runtimeStyleProvider struct {
-	requests []openai.ChatCompletionRequest
-	broken   bool
+	mu              sync.Mutex
+	requests        []openai.ChatCompletionRequest
+	broken          bool
+	observerStarted chan struct{}
+	observerRelease chan struct{}
 }
 
 func (p *runtimeStyleProvider) Name() string { return "runtime-style-test" }
-func (p *runtimeStyleProvider) Complete(_ context.Context, req openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+func (p *runtimeStyleProvider) Complete(ctx context.Context, req openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+	p.mu.Lock()
 	p.requests = append(p.requests, req)
+	p.mu.Unlock()
 	content := "好耶，我们慢慢聊。"
 	if req.Model == "observe" {
+		if p.observerStarted != nil {
+			select {
+			case p.observerStarted <- struct{}{}:
+			default:
+			}
+		}
+		if p.observerRelease != nil {
+			select {
+			case <-ctx.Done():
+				return openai.ChatCompletionResponse{}, ctx.Err()
+			case <-p.observerRelease:
+			}
+		}
 		var input struct {
 			Current string `json:"current_user"`
 		}
@@ -47,7 +66,55 @@ func (p *runtimeStyleProvider) Complete(_ context.Context, req openai.ChatComple
 	return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{Role: "assistant", Content: content}, FinishReason: openai.FinishReasonStop}}}, nil
 }
 
-func TestRuntimeObservesBeforeRecallAndObserverFailureStillReplies(t *testing.T) {
+func TestRuntimeReplyDoesNotWaitForStyleObservation(t *testing.T) {
+	cfg := config.GetConfig()
+	old := *cfg
+	t.Cleanup(func() { *cfg = old })
+	cfg.EnableStyleLearning, cfg.EnableStyleObservation = true, true
+	cfg.EnableSkills, cfg.EnableEmotionalMemory = false, false
+	cfg.Character = "runtime-nonblocking-style"
+	cfg.ContextWindowTokens, cfg.ContextSummaryTokens, cfg.AiMaxTokens = 32768, 256, 256
+	cfg.ContextCompactRatio = .8
+	sm := state.GetManager()
+	sm.ClearAllSessions()
+	t.Cleanup(sm.ClearAllSessions)
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	provider := &runtimeStyleProvider{observerStarted: started, observerRelease: release}
+	o, err := llm.NewOrchestrator([]llm.Provider{provider}, map[llm.Task]string{llm.TaskMemory: "observe", llm.TaskReply: "reply"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := NewRuntimeWithOrchestrator(tools.NewRegistry(), nil, Budget{MaxSteps: 1, TotalTimeout: time.Second}, o)
+	defer runtime.Close()
+	turn := NewTurnContext(TurnInput{RequestID: "nonblocking", UserID: 887801, SessionID: "runtime-nonblocking-style", Message: "今天也不错"})
+	done := make(chan error, 1)
+	go func() {
+		result, err := runtime.RunTurn(context.Background(), turn)
+		if err == nil && !result.ShouldSend {
+			err = fmt.Errorf("reply was not generated")
+		}
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("style observation did not start")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("reply waited for the background style observer")
+	}
+	close(release)
+	runtime.WaitBackground()
+}
+
+func TestRuntimeDefersStyleObservationWithoutBlockingReplies(t *testing.T) {
 	cfg := config.GetConfig()
 	old := *cfg
 	t.Cleanup(func() { *cfg = old })
@@ -67,7 +134,7 @@ func TestRuntimeObservesBeforeRecallAndObserverFailureStillReplies(t *testing.T)
 	r := NewRuntimeWithOrchestrator(tools.NewRegistry(), nil, Budget{MaxSteps: 1, TotalTimeout: time.Second * 5}, o)
 	const sid = "runtime-natural-style"
 	const uid = 887799
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= 4; i++ {
 		text := fmt.Sprintf("好耶，今天又完成第%d件事", i)
 		sm.RecordUserTurn(sid, openai.ChatCompletionMessage{Role: "user", Content: text}, time.Now())
 		turn := NewTurnContext(TurnInput{RequestID: fmt.Sprint(i), UserID: uid, SessionID: sid, Message: text})
@@ -75,20 +142,28 @@ func TestRuntimeObservesBeforeRecallAndObserverFailureStillReplies(t *testing.T)
 		if err != nil || !result.ShouldSend {
 			t.Fatalf("turn failed: %v %+v", err, result)
 		}
-		last := p.requests[len(p.requests)-1]
+		r.WaitBackground()
+		var last openai.ChatCompletionRequest
+		for i := len(p.requests) - 1; i >= 0; i-- {
+			if p.requests[i].Model != "observe" {
+				last = p.requests[i]
+				break
+			}
+		}
 		var contents string
 		for _, msg := range last.Messages {
 			contents += msg.Content
 		}
-		if strings.Contains(contents, "自然轻松地用短句交流") != (i == 3) {
-			t.Fatalf("recall promotion boundary wrong at turn %d", i)
+		if strings.Contains(contents, "自然轻松地用短句交流") != (i == 4) {
+			styles, _, _ := memory.GetStyleManager().AnalysisSnapshot(cfg.Character, uid, sid, fmt.Sprintf("peek-%d", i))
+			t.Fatalf("recall promotion boundary wrong at turn %d; styles=%+v lastModel=%q used=%v contents=%q", i, styles, last.Model, turn.UsedStyleIDs(), contents)
 		}
-		if (len(turn.UsedStyleIDs()) > 0) != (i == 3) {
+		if (len(turn.UsedStyleIDs()) > 0) != (i == 4) {
 			t.Fatal("used rules not captured")
 		}
 		sm.RecordAssistantTurn(sid, result.FinalReply.Content, time.Now(), false)
 	}
-	if len(p.requests) != 6 {
+	if len(p.requests) != 8 {
 		t.Fatalf("expected one observation and one reply per turn, got %d", len(p.requests))
 	}
 	p.broken = true
@@ -96,6 +171,7 @@ func TestRuntimeObservesBeforeRecallAndObserverFailureStillReplies(t *testing.T)
 	if result, err := r.RunTurn(context.Background(), turn); err != nil || !result.ShouldSend {
 		t.Fatalf("observer failure broke reply: %v", err)
 	}
+	r.WaitBackground()
 	before := len(p.requests)
 	proactive := NewTurnContext(TurnInput{RequestID: "proactive", UserID: uid, SessionID: sid, Trigger: TriggerProactive, Actor: ActorScheduler})
 	if _, err := r.RunTurn(context.Background(), proactive); err != nil {

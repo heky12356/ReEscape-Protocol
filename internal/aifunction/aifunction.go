@@ -215,24 +215,30 @@ func createChatCompletionWithPolicy(ctx context.Context, request openai.ChatComp
 
 	for attempt := 1; attempt <= attempts; attempt++ {
 		utils.LogAIRaw(trace.Kind, "request", trace.RequestID, attempt, buildAIRawRequestPayload(request), nil)
+		attemptStarted := time.Now()
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, timeout)
 
 		limiter := getAILimiter()
+		releaseConcurrency, err := acquireAIConcurrency(attemptCtx)
+		if err != nil {
+			cancelAttempt()
+			utils.LogAIRaw(trace.Kind, "error", trace.RequestID, attempt, nil, err)
+			return openai.ChatCompletionResponse{}, fmt.Errorf("wait concurrency limiter failed: %w", err)
+		}
+		queueWait := time.Since(attemptStarted)
+
+		rateWaitStarted := time.Now()
 		if limiter != nil {
-			waitCtx, cancelWait := context.WithTimeout(ctx, timeout)
-			err := limiter.Wait(waitCtx)
-			cancelWait()
+			err = limiter.Wait(attemptCtx)
 			if err != nil {
+				releaseConcurrency()
+				cancelAttempt()
 				utils.LogAIRaw(trace.Kind, "error", trace.RequestID, attempt, nil, err)
 				return openai.ChatCompletionResponse{}, fmt.Errorf("wait rate limiter failed: %w", err)
 			}
 		}
+		rateWait := time.Since(rateWaitStarted)
 
-		releaseConcurrency, err := acquireAIConcurrency(ctx, timeout)
-		if err != nil {
-			utils.LogAIRaw(trace.Kind, "error", trace.RequestID, attempt, nil, err)
-			return openai.ChatCompletionResponse{}, fmt.Errorf("wait concurrency limiter failed: %w", err)
-		}
-		attemptCtx, cancelAttempt := context.WithTimeout(ctx, timeout)
 		client := getClient()
 		if client == nil {
 			releaseConcurrency()
@@ -242,15 +248,21 @@ func createChatCompletionWithPolicy(ctx context.Context, request openai.ChatComp
 			return openai.ChatCompletionResponse{}, err
 		}
 		actualAttempts++
+		providerStarted := time.Now()
 		resp, lastErr = client.CreateChatCompletion(attemptCtx, request)
+		providerCall := time.Since(providerStarted)
 		releaseConcurrency()
 		cancelAttempt()
 
 		if lastErr == nil {
 			result = "success"
+			utils.Debug("AI attempt timing kind=%s request=%s attempt=%d queue=%v rate=%v provider=%v total=%v",
+				trace.Kind, trace.RequestID, attempt, queueWait, rateWait, providerCall, time.Since(attemptStarted))
 			utils.LogAIRaw(trace.Kind, "response", trace.RequestID, attempt, buildAIRawResponsePayload(resp), nil)
 			return resp, nil
 		}
+		utils.Warn("AI attempt timing kind=%s request=%s attempt=%d queue=%v rate=%v provider=%v total=%v error=%v",
+			trace.Kind, trace.RequestID, attempt, queueWait, rateWait, providerCall, time.Since(attemptStarted), lastErr)
 		utils.LogAIRaw(trace.Kind, "error", trace.RequestID, attempt, nil, lastErr)
 
 		if attempt >= attempts || !isRetryableAIError(lastErr) {

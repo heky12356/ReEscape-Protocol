@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -83,6 +84,52 @@ func TestRuntimeSubmitsModelSegmentsWithoutExtraCompletion(t *testing.T) {
 	}
 }
 
+func TestRuntimeSubmitsShortPlainTextWithoutSecondCompletion(t *testing.T) {
+	provider := &finalReplyProvider{respond: func(context.Context, int) (openai.ChatCompletionMessage, error) {
+		return openai.ChatCompletionMessage{Role: "assistant", Content: "刚看完一集"}, nil
+	}}
+	runtime, turn := newFinalReplyTestRuntime(t, provider, 1)
+	result, err := runtime.RunTurn(context.Background(), turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.requests) != 1 || !result.ShouldSend || !result.FinalReply.Structured ||
+		len(result.FinalReply.Segments) != 1 || result.FinalReply.Content != "刚看完一集" ||
+		result.FinalReply.FallbackReason != "single_segment_fast_path" {
+		t.Fatalf("short draft did not take the direct path: requests=%d result=%+v", len(provider.requests), result)
+	}
+}
+
+func TestRuntimeSegmentsComplexPlainTextWithDraftOnlyRequest(t *testing.T) {
+	provider := &finalReplyProvider{respond: func(_ context.Context, index int) (openai.ChatCompletionMessage, error) {
+		if index == 1 {
+			return openai.ChatCompletionMessage{Role: "assistant", Content: "第一件事。第二件事"}, nil
+		}
+		return submittedReplyMessage(`{"segments":[{"text":"第一件事。"},{"text":"第二件事"}]}`), nil
+	}}
+	runtime, turn := newFinalReplyTestRuntime(t, provider, 1)
+	state.GetManager().RecordUserTurn(turn.SessionID(), openai.ChatCompletionMessage{Role: "user", Content: "OLD-HISTORY-MUST-NOT-ENTER-SEGMENTATION"}, time.Now())
+	result, err := runtime.RunTurn(context.Background(), turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.requests) != 2 || len(result.FinalReply.Segments) != 2 {
+		t.Fatalf("complex draft segmentation failed: requests=%d result=%+v", len(provider.requests), result)
+	}
+	request := provider.requests[1]
+	if len(request.Messages) != 2 || len(request.Tools) != 1 || request.Tools[0].Function.Name != SubmitChatReplyToolName {
+		t.Fatalf("segmentation request was not isolated: %+v", request)
+	}
+	choice, ok := request.ToolChoice.(openai.ToolChoice)
+	if !ok || choice.Function.Name != SubmitChatReplyToolName {
+		t.Fatal("segmentation request did not force final submission")
+	}
+	payload := request.Messages[0].Content + request.Messages[1].Content
+	if strings.Contains(payload, "OLD-HISTORY-MUST-NOT-ENTER-SEGMENTATION") || !strings.Contains(payload, "第一件事。第二件事") {
+		t.Fatalf("segmentation request leaked history or lost draft: %q", payload)
+	}
+}
+
 func TestRuntimeCanUseBusinessToolBeforeFinalSubmission(t *testing.T) {
 	provider := &finalReplyProvider{respond: func(_ context.Context, index int) (openai.ChatCompletionMessage, error) {
 		if index == 1 {
@@ -124,7 +171,7 @@ func TestRuntimeCorrectsPlainTextOnceEvenAtStepLimit(t *testing.T) {
 	if !ok || choice.Function.Name != SubmitChatReplyToolName || len(request.Tools) != 1 || request.Tools[0].Function.Name != SubmitChatReplyToolName {
 		t.Fatalf("correction can execute other tools: %+v", request)
 	}
-	if request.Messages[len(request.Messages)-2].Content != "刚看完一集\n你呢？" {
+	if !strings.Contains(request.Messages[len(request.Messages)-1].Content, `刚看完一集\n你呢？`) {
 		t.Fatal("correction lost the original draft")
 	}
 }
@@ -175,7 +222,7 @@ func TestRuntimeDoesNotSendFallbackAfterCancellation(t *testing.T) {
 	defer cancel()
 	provider := &finalReplyProvider{respond: func(_ context.Context, index int) (openai.ChatCompletionMessage, error) {
 		if index == 1 {
-			return openai.ChatCompletionMessage{Role: "assistant", Content: "旧的回复草稿"}, nil
+			return openai.ChatCompletionMessage{Role: "assistant", Content: "旧的回复草稿\n第二段"}, nil
 		}
 		cancel()
 		return openai.ChatCompletionMessage{}, context.Canceled
@@ -223,7 +270,7 @@ func TestRuntimeRecoversEmptyResponsesOnce(t *testing.T) {
 						return openai.ChatCompletionMessage{}, errors.New("unexpected repeated recovery")
 					}
 					if recovery == "plain text" {
-						return openai.ChatCompletionMessage{Role: "assistant", Content: "刚看完一集\n你呢？"}, nil
+						return openai.ChatCompletionMessage{Role: "assistant", Content: "刚看完一集"}, nil
 					}
 					return submittedReplyMessage(`{"segments":[{"text":"刚看完一集"},{"text":"你呢？"}]}`), nil
 				}}
@@ -246,12 +293,16 @@ func TestRuntimeRecoversEmptyResponsesOnce(t *testing.T) {
 				}
 				if recovery == "still empty" {
 					if !errors.Is(err, ErrEmptyModelResponse) || result.ShouldSend ||
-						!strings.Contains(err.Error(), "completion_tokens=143") || !strings.Contains(err.Error(), "max_tokens=2048") {
+						!strings.Contains(err.Error(), "completion_tokens=143") || !strings.Contains(err.Error(), "max_tokens=1024") {
 						t.Fatalf("empty recovery fabricated a reply or lost diagnostics: %+v %v", result, err)
 					}
 					return
 				}
-				if err != nil || !result.ShouldSend || !result.FinalReply.Structured || len(result.FinalReply.Segments) != 2 {
+				wantSegments := 2
+				if recovery == "plain text" {
+					wantSegments = 1
+				}
+				if err != nil || !result.ShouldSend || !result.FinalReply.Structured || len(result.FinalReply.Segments) != wantSegments {
 					t.Fatalf("empty response recovery failed: %+v %v", result, err)
 				}
 				if (result.FinalReply.FallbackReason != "") != (recovery == "plain text") {
@@ -263,6 +314,7 @@ func TestRuntimeRecoversEmptyResponsesOnce(t *testing.T) {
 }
 
 func TestEmptyResponseRecoveryKeepsCompletedToolResults(t *testing.T) {
+	sm := state.GetManager()
 	provider := &finalReplyProvider{responses: map[int]openai.ChatCompletionResponse{2: {}}, respond: func(_ context.Context, index int) (openai.ChatCompletionMessage, error) {
 		if index == 1 {
 			return openai.ChatCompletionMessage{Role: "assistant", ToolCalls: []openai.ToolCall{{ID: "state-before-empty", Type: openai.ToolTypeFunction,
@@ -271,6 +323,11 @@ func TestEmptyResponseRecoveryKeepsCompletedToolResults(t *testing.T) {
 		return submittedReplyMessage(`{"segments":[{"text":"已经看过当前会话了"}]}`), nil
 	}}
 	runtime, turn := newFinalReplyTestRuntime(t, provider, 2)
+	sm.RecordUserTurn(turn.SessionID(), openai.ChatCompletionMessage{Role: "user", Content: "OLD-HISTORY-MUST-BE-COMPACTED"}, time.Now())
+	for i := 0; i < 4; i++ {
+		sm.RecordUserTurn(turn.SessionID(), openai.ChatCompletionMessage{Role: "user", Content: fmt.Sprintf("recent-user-%d", i)}, time.Now())
+		sm.RecordAssistantTurn(turn.SessionID(), fmt.Sprintf("recent-assistant-%d", i), time.Now(), false)
+	}
 	result, err := runtime.RunTurn(context.Background(), turn)
 	if err != nil || len(provider.requests) != 3 || len(result.Trace.Steps) != 1 || !result.ShouldSend {
 		t.Fatalf("completed tools were lost or replayed: %+v %v", result, err)
@@ -280,6 +337,9 @@ func TestEmptyResponseRecoveryKeepsCompletedToolResults(t *testing.T) {
 	}
 	found := false
 	for _, message := range provider.requests[2].Messages {
+		if strings.Contains(message.Content, "OLD-HISTORY-MUST-BE-COMPACTED") {
+			t.Fatal("empty recovery replayed old history")
+		}
 		if message.Role == "tool" && message.ToolCallID == "state-before-empty" {
 			found = true
 		}

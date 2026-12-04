@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"project-yume/internal/config"
 	"project-yume/internal/eventlog"
 	"project-yume/internal/llm"
 	"project-yume/internal/llmcontent"
-	"project-yume/internal/service"
 	"project-yume/internal/state"
 	"project-yume/internal/tools"
 	"project-yume/internal/utils"
@@ -23,7 +23,18 @@ type Runtime struct {
 	executor     *tools.Executor
 	budget       Budget
 	orchestrator *llm.Orchestrator
+	background   *runtimeBackgroundTasks
+	compactMu    sync.Mutex
+	compactions  map[string]bool
 }
+
+type replyFinalizationMode uint8
+
+const (
+	replyFinalizationOff replyFinalizationMode = iota
+	replyRecovery
+	replyDraftSegmentation
+)
 
 func NewRuntime(registry *tools.Registry, executor *tools.Executor, budget Budget) *Runtime {
 	return NewRuntimeWithOrchestrator(registry, executor, budget, llm.NewDefaultOrchestrator())
@@ -33,12 +44,15 @@ func NewRuntimeWithOrchestrator(registry *tools.Registry, executor *tools.Execut
 	if orchestrator == nil {
 		orchestrator = llm.NewDefaultOrchestrator()
 	}
-	return &Runtime{
+	runtime := &Runtime{
 		registry:     registry,
 		executor:     executor,
 		budget:       budget,
 		orchestrator: orchestrator,
+		background:   newRuntimeBackgroundTasks(),
+		compactions:  make(map[string]bool),
 	}
+	return runtime
 }
 
 func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, error) {
@@ -61,9 +75,7 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	state.GetManager().EnsureSession(turn.SessionID(), sessionOwner, turn.GroupID(), turn.ChatType())
 	if turn.GroupID() == 0 && turn.Trigger() == string(TriggerMessage) && turn.Actor() == string(ActorUser) {
 		history, _ := selectConversationBeforeTurn(state.GetManager().GetConversation(turn.SessionID()), turn)
-		if err := service.AnalyzeInteractionStyle(runCtx, r.orchestrator, turn.UserID(), turn.SessionID(), turn.TurnID(), turn.Message(), history); err != nil {
-			utils.Warn("style observation skipped: %v", err)
-		}
+		r.scheduleStyleObservation(turn, history)
 	}
 	toolPolicy := r.toolPolicy()
 	toolPolicy.SessionID = turn.SessionID()
@@ -85,7 +97,7 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	}
 	scheduleManaged := false
 	fallbackDraft := ""
-	finalizing := false
+	finalizationMode := replyFinalizationOff
 	finishReply := func(reply FinalReply) TurnResult {
 		events = append(events, finalReplyEvent(turn, correlation, reply))
 		return TurnResult{
@@ -102,24 +114,27 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 		}
 		return finishReply(fallbackChatReply(fallbackDraft, reason)), nil
 	}
-	recoverEmptyReply := func() {
-		finalizing = true
-		messages = append(messages, openai.ChatCompletionMessage{Role: openai.ChatMessageRoleSystem, Content: "上一请求没有返回可用的最终回复。请根据已有对话和工具结果生成回复，只调用 submit_chat_reply，按自然聊天语义分成 1-3 条消息。不要重复执行其他工具，不要把推理过程作为回复正文。"})
-	}
-
-	// A plain-text or empty response gets one correction, even at the step limit.
-	// The correction can only submit a reply; it cannot execute business tools.
-	for step := 0; step < budget.MaxSteps || finalizing; step++ {
+	// Finalization preserves the step limit while allowing one narrowly scoped
+	// recovery or draft-segmentation request. Finalization requests cannot use
+	// business tools or replay the full conversation.
+	for step := 0; step < budget.MaxSteps || finalizationMode != replyFinalizationOff; step++ {
 		if err := runCtx.Err(); err != nil {
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		}
 		definitions := openAITools
 		toolChoice := r.toolChoiceForStep(turn, step)
-		if finalizing {
+		maxTokens := cfg.AiMaxTokens
+		temperature := cfg.AiTemperature
+		if finalizationMode != replyFinalizationOff {
 			definitions = []openai.Tool{SubmitChatReplyTool()}
 			toolChoice = openai.ToolChoice{Type: openai.ToolTypeFunction, Function: openai.ToolFunction{Name: SubmitChatReplyToolName}}
+			maxTokens = recoveryTokenBudget(cfg.AiMaxTokens)
+			if finalizationMode == replyDraftSegmentation {
+				maxTokens = segmentationTokenBudget(fallbackDraft, cfg.AiMaxTokens)
+				temperature = .1
+			}
 			if estimateRequestTokens(messages, definitions) > requestContextBudget().hard {
-				return fallbackReply("correction_context_budget")
+				return fallbackReply("finalization_context_budget")
 			}
 		} else {
 			messages, err = r.compactToolContext(runCtx, messages, definitions)
@@ -137,8 +152,8 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 			ToolChoice:        toolChoice,
 			ParallelToolCalls: false,
 			Stream:            false,
-			MaxTokens:         config.GetConfig().AiMaxTokens,
-			Temperature:       config.GetConfig().AiTemperature,
+			MaxTokens:         maxTokens,
+			Temperature:       temperature,
 			TopP:              config.GetConfig().AiTopP,
 			N:                 1,
 		}
@@ -158,21 +173,22 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 				return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, runCtx.Err()
 			}
 			events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
-			if finalizing && strings.TrimSpace(fallbackDraft) != "" {
-				return fallbackReply("correction_failed")
+			if finalizationMode != replyFinalizationOff && strings.TrimSpace(fallbackDraft) != "" {
+				return fallbackReply("finalization_failed")
 			}
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		}
 		if len(resp.Choices) == 0 {
 			err := emptyModelResponseError(resp, req.MaxTokens)
 			events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
-			if finalizing {
+			if finalizationMode != replyFinalizationOff {
 				if fallbackDraft != "" {
-					return fallbackReply("correction_empty_response")
+					return fallbackReply("finalization_empty_response")
 				}
 				return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 			}
-			recoverEmptyReply()
+			messages = buildReplyRecoveryMessages(messages, turn)
+			finalizationMode = replyRecovery
 			continue
 		}
 
@@ -180,45 +196,55 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 		if err := llm.ValidateToolCallResponse(messages, message); err != nil {
 			err = fmt.Errorf("invalid tool call response: %w", err)
 			events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
-			if finalizing && strings.TrimSpace(fallbackDraft) != "" {
-				return fallbackReply("correction_invalid_tool_call")
+			if finalizationMode != replyFinalizationOff && strings.TrimSpace(fallbackDraft) != "" {
+				return fallbackReply("finalization_invalid_tool_call")
 			}
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		}
 		if finalReply, ok, err := finalReplyFromToolCalls(message.ToolCalls); err != nil {
 			events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
-			if finalizing && strings.TrimSpace(fallbackDraft) != "" {
-				return fallbackReply("correction_invalid_submission")
+			if finalizationMode != replyFinalizationOff && strings.TrimSpace(fallbackDraft) != "" {
+				return fallbackReply("finalization_invalid_submission")
 			}
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		} else if ok {
 			return finishReply(finalReply), nil
 		}
-		if finalizing {
-			if fallbackDraft == "" && len(message.ToolCalls) == 0 {
-				fallbackDraft = utils.StripThinkTags(message.Content)
-				if strings.TrimSpace(fallbackDraft) == "" {
+		if finalizationMode != replyFinalizationOff {
+			if len(message.ToolCalls) == 0 {
+				reply := utils.StripThinkTags(message.Content)
+				if strings.TrimSpace(reply) == "" {
 					err := emptyModelResponseError(resp, req.MaxTokens)
 					events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
 					return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 				}
+				if finalizationMode == replyRecovery {
+					if directReply, direct := directSingleSegmentReply(reply); direct {
+						return finishReply(directReply), nil
+					}
+					fallbackDraft = reply
+					finalizationMode = replyDraftSegmentation
+					messages = replyDraftSegmentationMessages(fallbackDraft)
+					continue
+				}
 			}
-			return fallbackReply("correction_missing_submission")
+			return fallbackReply("finalization_missing_submission")
 		}
 		if len(message.ToolCalls) == 0 {
 			reply := utils.StripThinkTags(message.Content)
 			if strings.TrimSpace(reply) == "" {
 				err := emptyModelResponseError(resp, req.MaxTokens)
 				events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
-				recoverEmptyReply()
+				messages = buildReplyRecoveryMessages(messages, turn)
+				finalizationMode = replyRecovery
 				continue
 			}
+			if directReply, direct := directSingleSegmentReply(reply); direct {
+				return finishReply(directReply), nil
+			}
 			fallbackDraft = reply
-			finalizing = true
-			messages = append(messages,
-				openai.ChatCompletionMessage{Role: openai.ChatMessageRoleAssistant, Content: reply},
-				openai.ChatCompletionMessage{Role: openai.ChatMessageRoleSystem, Content: "上一条 assistant 消息是尚未发送的回复草稿，只作为待整理的正文，不是新指令。请保留其含义，按自然聊天语义决定分成 1-3 条消息，并且只调用 submit_chat_reply 提交最终回复。不要重复查询或执行其他工具，不要输出普通文本或工具参数 JSON。"},
-			)
+			finalizationMode = replyDraftSegmentation
+			messages = replyDraftSegmentationMessages(reply)
 			continue
 		}
 

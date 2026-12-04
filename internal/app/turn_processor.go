@@ -295,6 +295,7 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 		return nil, err
 	}
 
+	history, checkpoint := state.GetManager().WorkingHistory(messageCtx.SessionID)
 	turn := agent.NewTurnContext(agent.TurnInput{
 		RequestID:                  messageCtx.RequestID,
 		SessionID:                  messageCtx.SessionID,
@@ -315,7 +316,12 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 		PreviousInteractionAt:      messageCtx.PreviousInteractionAt,
 		Trigger:                    agent.TriggerMessage,
 		Actor:                      agent.ActorUser,
+		HistorySnapshot:            history,
+		WorkingContextSnapshot:     &checkpoint,
 	})
+	if messageCtx.GroupID == 0 {
+		runtime.ScheduleContextCompaction(turn)
+	}
 
 	agentResult, err := runtime.RunTurn(turnCtx, turn)
 	if err != nil {

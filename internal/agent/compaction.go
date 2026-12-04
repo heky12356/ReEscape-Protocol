@@ -55,9 +55,10 @@ func (r *Runtime) prepareMessages(ctx context.Context, turn *TurnContext, defini
 		return nil, fmt.Errorf("invalid working-context cursor")
 	}
 	budget := requestContextBudget()
-	if turn.GroupID() > 0 && turn.frozenCheckpoint != nil && !turn.compacting {
-		// Group replies never wait for the asynchronous persistent summarizer.
-		// At the hard limit, omit oldest raw context in this request only.
+	if turn.frozenCheckpoint != nil && !turn.compacting {
+		// Foreground replies use their immutable turn snapshot and never wait for
+		// the asynchronous persistent summarizer. At the hard limit, omit oldest
+		// raw context in this request only.
 		local := checkpoint
 		if estimateRequestTokens(r.messagesWithHistory(turn, history, local), definitions) > budget.hard {
 			local.Summary += "\n[部分尚未压缩的旧消息因本轮上下文预算暂时省略；不要猜测缺失内容。]"

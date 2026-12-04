@@ -53,6 +53,9 @@ func (c *Components) Stop() error {
 			c.cancel()
 		}
 		c.workers.Wait()
+		if c.AgentRuntime != nil {
+			c.AgentRuntime.Close()
+		}
 		if c.EventHooks != nil {
 			c.EventHooks.Close()
 		}

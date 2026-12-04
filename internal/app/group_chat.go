@@ -379,7 +379,7 @@ type participationOutcome struct {
 	MentionTarget bool
 }
 
-func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orchestrator, id int64, events []storage.GroupEvent) (storage.GroupEvent, participationOutcome, error) {
+func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orchestrator, id int64, events []storage.GroupEvent, decidedThrough int64) (storage.GroupEvent, participationOutcome, error) {
 	recent := events[max(0, len(events)-24):]
 	bounded := make([]storage.GroupEvent, len(recent))
 	copy(bounded, recent)
@@ -390,11 +390,11 @@ func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orche
 		bounded[i].RawEvent = nil
 	}
 
-	definition := openai.Tool{Type: openai.ToolTypeFunction, Function: &openai.FunctionDefinition{Name: "choose_group_participation", Description: "决定继续观察或参与当前群话题；参与时选择真实群消息 sequence。该工具不直接发言。", Parameters: json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["ignore","react","join","answer"]},"target_sequence":{"type":"integer"},"reply_to":{"type":"boolean"},"mention_target":{"type":"boolean"},"max_segments":{"type":"integer","minimum":0,"maximum":3},"confidence":{"type":"number","minimum":0,"maximum":1},"reason":{"type":"string"}},"required":["action","target_sequence","reply_to","mention_target","max_segments","reason"],"additionalProperties":false}`)}}
+	definition := openai.Tool{Type: openai.ToolTypeFunction, Function: &openai.FunctionDefinition{Name: "choose_group_participation", Description: "只选择一个 pending_candidates 中的真实群消息；ignore 时 target_sequence 为 0。该工具不直接发言。", Parameters: json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["ignore","react","join","answer"]},"target_sequence":{"type":"integer"},"reply_to":{"type":"boolean"},"mention_target":{"type":"boolean"},"max_segments":{"type":"integer","minimum":0,"maximum":3},"confidence":{"type":"number","minimum":0,"maximum":1},"reason":{"type":"string","maxLength":160}},"required":["action","target_sequence","reply_to","mention_target","max_segments","reason"],"additionalProperties":false}`)}}
 	timeout := time.Duration(config.GetConfig().GroupDecisionTimeoutMs) * time.Millisecond
 	ctx, cancel := context.WithTimeout(llm.WithRequestScope(ctx, state.GroupSessionID(id), utils.NewRequestID("group-decision")), timeout)
 	defer cancel()
-	request, err := groupParticipationRequest(id, bounded, definition)
+	request, err := groupParticipationRequest(id, bounded, decidedThrough, definition)
 	if err != nil {
 		return storage.GroupEvent{}, participationOutcome{}, err
 	}
@@ -454,7 +454,7 @@ func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orche
 		}
 	}
 	for _, event := range recent {
-		if event.Sequence == decision.Target && event.Role == "user" {
+		if event.Sequence == decision.Target && event.Sequence > decidedThrough && event.Role == "user" {
 			return event, participationOutcome{
 				Participate: true, Action: action, MaxSegments: maxSegments,
 				ReplyTo: decision.ReplyTo, MentionTarget: decision.MentionTarget,
@@ -709,7 +709,7 @@ func (g *GroupChatManager) decideReply(ctx context.Context, conn *websocket.Conn
 	if !forced && policy.Participate && settings.Autonomous {
 		// Cooldown suppresses a reply for now, not the underlying messages. Keep
 		// them pending so they can be judged once the cooldown expires.
-		threadFollowup = sameThreadFollowupEligible(id, events, target, settings.ThreadFollowupWindowSeconds)
+		threadFollowup = sameThreadFollowupPending(id, events, progress.DecidedThrough, settings.ThreadFollowupWindowSeconds)
 		if !threadFollowup && now.Sub(progress.LastReplied) < time.Duration(settings.CooldownSeconds)*time.Second {
 			return progress, nil
 		}
@@ -727,7 +727,7 @@ func (g *GroupChatManager) decideReply(ctx context.Context, conn *websocket.Conn
 			return progress, err
 		}
 		var err error
-		target, outcome, err = g.chooseParticipation(ctx, o, id, events)
+		target, outcome, err = g.chooseParticipation(ctx, o, id, events, progress.DecidedThrough)
 		if err != nil {
 			return progress, err
 		}
@@ -786,6 +786,22 @@ func sameThreadFollowupEligible(id int64, events []storage.GroupEvent, target st
 	for _, message := range view.RecentMessages {
 		if message.Sequence == target.Sequence {
 			return message.FollowsBotThread
+		}
+	}
+	return false
+}
+
+func sameThreadFollowupPending(id int64, events []storage.GroupEvent, decidedThrough int64, windowSeconds int) bool {
+	if windowSeconds <= 0 {
+		return false
+	}
+	view := buildParticipationViewWithWindow(id, events, time.Duration(windowSeconds)*time.Second)
+	if view.BotRecentTurn == nil || !view.BotRecentTurn.SameThreadFollowupAvailable {
+		return false
+	}
+	for _, message := range view.RecentMessages {
+		if message.Role == "user" && message.Sequence > decidedThrough && message.FollowsBotThread {
+			return true
 		}
 	}
 	return false

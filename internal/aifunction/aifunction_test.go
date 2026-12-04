@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	openai "github.com/sashabaranov/go-openai"
 	"project-yume/internal/config"
@@ -119,4 +120,89 @@ func TestAIConcurrencyLimiterHonorsCapacityAndContext(t *testing.T) {
 	}
 	release()
 	release() // Releases are idempotent.
+}
+
+func TestAIAttemptDeadlineIncludesConcurrencyQueueWait(t *testing.T) {
+	releaseServer := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		<-releaseServer
+	}))
+	defer server.Close()
+	defer close(releaseServer)
+
+	cfg := config.GetConfig()
+	previous := *cfg
+	previousClient := getClient()
+	t.Cleanup(func() {
+		*cfg = previous
+		clientMu.Lock()
+		client = previousClient
+		clientMu.Unlock()
+		ResetRateLimiter()
+		ResetAIConcurrencyLimiter()
+	})
+	cfg.AiBaseUrl, cfg.AiKEY = server.URL, "test"
+	cfg.AiRetryCount, cfg.AiTimeout = 0, 2
+	cfg.AiRateLimit, cfg.AiMaxConcurrency, cfg.AiBackgroundMaxConcurrency = 6000, 1, 0
+	ReloadClient()
+	ResetRateLimiter()
+	ResetAIConcurrencyLimiter()
+
+	releaseHeld, err := getAIConcurrencyLimiter().acquire(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(800 * time.Millisecond)
+		releaseHeld()
+	}()
+
+	started := time.Now()
+	_, err = createChatCompletionWithPolicy(
+		context.Background(),
+		openai.ChatCompletionRequest{Model: "test", Messages: []openai.ChatCompletionMessage{{Role: "user", Content: "test"}}},
+		aiTraceMeta{Kind: "attempt-deadline"},
+	)
+	elapsed := time.Since(started)
+	releaseHeld()
+	if err == nil {
+		t.Fatal("expected the shared attempt deadline to cancel the provider call")
+	}
+	if elapsed < 1700*time.Millisecond || elapsed > 2400*time.Millisecond {
+		t.Fatalf("queue wait escaped the attempt deadline: elapsed=%v", elapsed)
+	}
+}
+
+func TestRateLimitWaitFailureReleasesConcurrencySlot(t *testing.T) {
+	cfg := config.GetConfig()
+	previous := *cfg
+	t.Cleanup(func() {
+		*cfg = previous
+		ResetRateLimiter()
+		ResetAIConcurrencyLimiter()
+	})
+	cfg.AiTimeout, cfg.AiRetryCount = 1, 0
+	cfg.AiRateLimit, cfg.AiMaxConcurrency = 1, 1
+	ResetRateLimiter()
+	ResetAIConcurrencyLimiter()
+	limiter := getAILimiter()
+	<-limiter.tokens
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	_, err := createChatCompletionWithPolicy(
+		ctx,
+		openai.ChatCompletionRequest{Model: "test", Messages: []openai.ChatCompletionMessage{{Role: "user", Content: "test"}}},
+		aiTraceMeta{Kind: "rate-release"},
+	)
+	if err == nil || !strings.Contains(err.Error(), "wait rate limiter failed") {
+		t.Fatalf("expected rate wait failure, got %v", err)
+	}
+	checkCtx, checkCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer checkCancel()
+	release, err := getAIConcurrencyLimiter().acquire(checkCtx, false)
+	if err != nil {
+		t.Fatalf("rate wait failure leaked the concurrency slot: %v", err)
+	}
+	release()
 }

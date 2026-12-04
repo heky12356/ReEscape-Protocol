@@ -26,6 +26,23 @@ func (h *RuntimeHandle) Replace(runtime *Runtime) {
 		return
 	}
 	h.mu.Lock()
+	previous := h.runtime
 	h.runtime = runtime
 	h.mu.Unlock()
+	if previous != nil && previous != runtime {
+		previous.Close()
+	}
+}
+
+func (h *RuntimeHandle) Close() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	runtime := h.runtime
+	h.runtime = nil
+	h.mu.Unlock()
+	if runtime != nil {
+		runtime.Close()
+	}
 }

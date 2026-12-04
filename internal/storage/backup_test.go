@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ func TestSQLiteBackupIncludesWALAndRestoresOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	if _, err := p.Database().Exec("PRAGMA wal_autocheckpoint = 0"); err != nil {
+	if _, err := p.ExecWrite(context.Background(), "PRAGMA wal_autocheckpoint = 0"); err != nil {
 		t.Fatal(err)
 	}
 	data := []byte(`{"sessions":{"private:42":{"user_id":42,"conversation":[{"role":"user","content":"remember"}],"last_updated":"2026-01-01T00:00:00Z"}},"intents":{"i":{"user_id":42,"session_id":"private:42","status":"pending"}},"open_loops":{"o":{"user_id":42,"session_id":"private:42","status":"open"}}}`)
@@ -26,17 +27,21 @@ func TestSQLiteBackupIncludesWALAndRestoresOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	event := `{"id":"event","type":"reply_delivered","delivery_id":"d","session_id":"private:42","user_id":42,"created_at":"2026-01-01T00:00:00Z"}`
-	tx, err := p.Database().Begin()
+	err = p.Write(ctx, func(ctx context.Context, db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec("INSERT INTO events(cursor,id,type,created_at,payload_json) VALUES(15,'event','reply_delivered','2026-01-01T00:00:00Z',?)", event); err != nil {
+			return err
+		}
+		if err := ProjectDeliveryEvent(ctx, tx, 15, []byte(event)); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec("INSERT INTO events(cursor,id,type,created_at,payload_json) VALUES(15,'event','reply_delivered','2026-01-01T00:00:00Z',?)", event); err != nil {
-		t.Fatal(err)
-	}
-	if err := ProjectDeliveryEvent(ctx, tx, 15, []byte(event)); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	if stat, err := os.Stat(database + "-wal"); err != nil || stat.Size() == 0 {

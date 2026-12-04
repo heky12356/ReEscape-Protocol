@@ -27,10 +27,11 @@ type PersonalityChange struct {
 	CreatedAt     time.Time `json:"createdAt"`
 }
 type PersonalityManager struct {
-	mu    sync.RWMutex
-	items []PersonalityChange
-	store storage.SnapshotStore
-	dirty storage.DirtyMarker
+	flushMu sync.Mutex
+	mu      sync.RWMutex
+	items   []PersonalityChange
+	store   storage.SnapshotStore
+	dirty   storage.DirtyMarker
 }
 
 var personalityManager = &PersonalityManager{}
@@ -55,6 +56,8 @@ func (pm *PersonalityManager) ConfigurePersistence(store storage.SnapshotStore, 
 	return nil
 }
 func (pm *PersonalityManager) Flush() error {
+	pm.flushMu.Lock()
+	defer pm.flushMu.Unlock()
 	pm.mu.RLock()
 	data, err := json.Marshal(pm.items)
 	store := pm.store

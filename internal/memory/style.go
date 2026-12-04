@@ -43,6 +43,7 @@ type LearnedStyle struct {
 }
 
 type StyleManager struct {
+	flushMu  sync.Mutex
 	mu       sync.RWMutex
 	styles   []LearnedStyle
 	store    storage.SnapshotStore
@@ -232,6 +233,8 @@ func (sm *StyleManager) ConfigurePersistence(store storage.SnapshotStore, dirty 
 }
 
 func (sm *StyleManager) Flush() error {
+	sm.flushMu.Lock()
+	defer sm.flushMu.Unlock()
 	sm.mu.RLock()
 	store := sm.store
 	data, err := json.MarshalIndent(struct {

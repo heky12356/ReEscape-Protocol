@@ -89,7 +89,9 @@ SQLite 后端返回 `kind: "sqlite_backup"` 的异步 Job。继续使用 `/api/a
 
 备份使用 [SQLite VACUUM INTO](https://www.sqlite.org/lang_vacuum.html) 生成一致的数据库副本，包含已提交到 WAL 的数据、快照、事件、cursor、schema 和派生表。它不包含尚未刷盘的内存修改，也不会修改原数据库的逻辑数据或重发消息。
 
-备份先生成私有临时文件，完成 integrity/schema/JSON 校验与文件同步后才发布；拒绝覆盖已有同名文件。默认产物保存在 `SQLITE_BACKUP_DIR`，单份上限 4 GiB。失败 Job 不提供可下载的半成品；备份会占用 SQLite 单连接，应在低流量时执行。
+备份先生成私有临时文件，完成 integrity/schema/JSON 校验与文件同步后才发布；拒绝覆盖已有同名文件。默认产物保存在 `SQLITE_BACKUP_DIR`，单份上限 4 GiB。失败 Job 不提供可下载的半成品。运行时 VACUUM 任务与普通写入共用 writer，等待此前入队的操作完成后生成副本；此时后续写入排队，查询仍使用独立读池，应在低流量时执行。
+
+`GET /api/admin/persistence` 的 `writeQueue` 返回待处理任务数、数据预算占用、队列容量、后台失败次数和关闭状态。`bot_sqlite_write_total` 与 `bot_sqlite_write_duration_ms_total` 提供 writer 结果和耗时指标。异步提交失败会输出到标准错误并反映到就绪检查和退出结果，避免通过数据库日志递归记录自己的写入错误。
 
 ## 离线迁移与恢复 CLI
 

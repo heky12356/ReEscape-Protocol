@@ -9,7 +9,7 @@
 - `HttpPort`：本项目管理服务端口，与 QQ 接入端的 HTTP 端口无关
 - `Token`：OneBot access token，通过 `Authorization: Bearer ...` 发送
 - `TARGETID`：机器人主要响应的目标会话
-- `DATA_DIR`、`LOG_DIR`、`LOG_LEVEL`、`LOG_FORMAT`：数据、日志和日志格式
+- `DATA_DIR`、`LOG_LEVEL`、`LOG_FORMAT`：数据目录及控制台日志配置；`LOG_DIR` 仅供文件日志兼容路径使用，SQLite 运行时日志保存在数据库中。
 - `ONEBOT_RECONNECT_INITIAL_MS`、`ONEBOT_RECONNECT_MAX_MS`：断线重连退避范围
 - `ONEBOT_HEARTBEAT_INTERVAL_MS`、`ONEBOT_READ_TIMEOUT_MS`：连接保活参数
 
@@ -55,7 +55,7 @@ ADMIN_COOKIE_SECURE=true
 
 登录成功后后端签发 `admin_session` HttpOnly、SameSite=Lax Cookie，会话默认有效期 8 小时并保存在进程内存中。服务重启或 `ADMIN_API_KEY` 轮换后，已有会话失效。CLI 等兼容客户端仍可使用 `Authorization: Bearer <ADMIN_API_KEY>`，浏览器主流程不再保存 Bearer 密钥。
 
-登录失败按客户端 IP 限流；短时间连续失败会暂时返回 `429`。管理写请求会校验 `Origin`，CORS 只允许显式配置的来源，不能配置 `*`。生产环境应通过 HTTPS 反向代理暴露管理后台，并确保 `DATA_DIR`、`LOG_DIR` 具备最小写权限。
+登录失败按客户端 IP 限流；短时间连续失败会暂时返回 `429`。管理写请求会校验 `Origin`，CORS 只允许显式配置的来源，不能配置 `*`。生产环境应通过 HTTPS 反向代理暴露管理后台，并确保实际数据库所在目录和备份目录具备所需写权限。
 
 开发环境使用 HTTP 时可设置 `ADMIN_COOKIE_SECURE=false`；浏览器通过 HTTPS 访问时（包括 TLS 在反向代理终止）必须设置 `ADMIN_COOKIE_SECURE=true`。
 
@@ -78,6 +78,8 @@ SQLITE_BUSY_TIMEOUT_MS=5000
 ```
 
 机器人运行时固定使用 SQLite，旧配置中的 file 选择在启动时升级为 sqlite。数据库路径、数据目录和超时在启动时建立活动 Store，修改这些设置需要重启；运行时尝试切换后端会拒绝重载。
+
+运行时写入统一经过单 writer，查询使用独立只读连接池；私聊、群聊均使用这一存储边界。`/readyz` 检查实际数据库、后台写入错误和数据库目录，不再检查或创建 `LOG_DIR`。正常退出会等待业务收尾和写队列排空；`SHUTDOWN_TIMEOUT_MS` 用于 HTTP 优雅关闭等待，不能用固定睡眠替代最终提交。
 
 启动时自动导入 DATA_DIR 中已知的旧 JSON 快照（数据库已存在的同名记录优先），保留原文件供核对，之后仅写数据库。需要显式创建新库的离线迁移仍可使用 `datactl migrate-json`。群观察、学习和人格范围由控制台设置保存到 `GROUP_CHAT_CONFIG`；跨话题冷却使用 `cooldownSeconds`，同线程短续话窗口使用 `threadFollowupWindowSeconds`。详见[群聊与人格学习](./group-chat.md)。
 

@@ -379,7 +379,7 @@ Invoke-WebRequest http://127.0.0.1:8088/metrics
 - 后端能启动但不回复：先确认 `TARGETID` 是否正确，并检查消息来源是否符合当前过滤规则。
 - 启动时报 character config not found：确认 `CHARACTER` 对应的 `config/character/<name>.json` 存在。
 - AI 不回复：先确认 `config/ai_profiles.json` 的 active profile、`aiKey`、`aiBaseUrl` 和 `aiModel`。
-- `/readyz` 返回失败：通常是 `DATA_DIR` 或 `LOG_DIR` 不可写。
+- `/readyz` 返回失败：检查 OneBot 连接、实际 SQLite 文件及其目录权限，以及后台写入错误；SQLite 模式不要求 `LOG_DIR` 可写。
 - 前端空白或接口报错：先确认后端已启动，并检查 `HttpPort`。
 - ReAct 工具没有写入状态：确认 `ENABLE_REACT_AGENT=true`，并在需要副作用时设置 `REACT_ALLOW_WRITE_TOOLS=true`；关闭时写工具对模型不可见。
 - ReAct 没有注入 skill hints：确认 `ENABLE_SKILLS=true`、`SKILL_DIRS` 指向的目录存在，并且每个 skill 目录下有合法的 `SKILL.md`。

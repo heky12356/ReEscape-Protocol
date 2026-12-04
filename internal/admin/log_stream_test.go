@@ -14,7 +14,7 @@ func TestSQLiteLogStreamDefaultsEmptyFileAndAppends(t *testing.T) {
 	p, engine := setupStateAdmin(t, "sqlite")
 	appendLog := func(payload string) {
 		t.Helper()
-		if _, err := p.Database().Exec("INSERT INTO runtime_logs(created_at,kind,payload) VALUES(?,?,?)", "now", "application", payload); err != nil {
+		if _, err := p.ExecWrite(context.Background(), "INSERT INTO runtime_logs(created_at,kind,payload) VALUES(?,?,?)", "now", "application", payload); err != nil {
 			t.Fatal(err)
 		}
 	}

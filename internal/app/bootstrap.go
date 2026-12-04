@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"project-yume/internal/admin"
@@ -38,13 +39,27 @@ type Components struct {
 	FlushWorker      *storage.FlushWorker
 	Persistence      *storage.Persistence
 	Groups           *GroupChatManager
+	ctx              context.Context
+	cancel           context.CancelFunc
+	workers          workerGroup
+	stopOnce         sync.Once
+	stopErr          error
 }
 
 func Bootstrap(ctx context.Context) (*Components, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	success := false
+	defer func() {
+		if !success {
+			cancel()
+		}
+	}()
 	cfg := config.GetConfig()
 
 	runtimeHandle := agent.NewRuntimeHandle(NewAgentRuntime())
 	components := &Components{
+		ctx:    ctx,
+		cancel: cancel,
 		MessagePipeline: inbound.NewPipeline(
 			inbound.NewDedupeStage(5*time.Minute),
 			inbound.NewFilterStage(),
@@ -88,12 +103,11 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 		return nil, fmt.Errorf("open persistence backend: %w", err)
 	}
 	components.Persistence = persistence
-	success := false
 	defer func() {
 		if !success {
-			llm.SetAuditDatabase(nil)
+			llm.SetAuditPersistence(nil)
 			utils.SetRuntimeLogSink(nil)
-			assets.SetDatabase(nil)
+			assets.SetPersistence(nil)
 			_ = persistence.Close()
 		}
 	}()
@@ -104,11 +118,10 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 	if err := persistence.ImportLegacyEvents(ctx); err != nil {
 		return nil, fmt.Errorf("import legacy events: %w", err)
 	}
-	assets.SetDatabase(persistence.Database())
-	llm.SetAuditDatabase(persistence.Database())
+	assets.SetPersistence(persistence)
+	llm.SetAuditPersistence(persistence)
 	utils.SetRuntimeLogSink(func(kind, payload string) error {
-		_, err := persistence.Database().Exec("INSERT INTO runtime_logs(created_at,kind,payload) VALUES(?,?,?)", time.Now().UTC().Format(time.RFC3339Nano), kind, payload)
-		return err
+		return persistence.AppendRuntimeLog(context.Background(), kind, payload)
 	})
 	_ = utils.ConfigureDefaultLogger(utils.ParseLogLevel(cfg.LogLevel), false, cfg.LogEnableColor, cfg.LogDir, cfg.LogFormat)
 	_ = utils.ConfigureAIRawLogger(cfg.EnableAIRawLog, cfg.LogDir)
@@ -144,7 +157,7 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 
 	var eventStore eventlog.Store
 	if persistence.Status().Backend == storage.BackendSQLite {
-		eventStore = eventlog.NewSQLiteEventStore(persistence.Database())
+		eventStore = eventlog.NewSQLiteEventStore(persistence)
 	} else {
 		fileEventStore, err := eventlog.NewFileStore(snapshotStore, components.FlushWorker)
 		if err != nil {
@@ -167,84 +180,84 @@ func Bootstrap(ctx context.Context) (*Components, error) {
 	components.FlushWorker.Register(memory.PersonalityFlushTaskName, memory.GetPersonalityManager().Flush)
 	components.FlushWorker.Register(state.FlushTaskName, state.GetManager().Flush)
 	components.FlushWorker.Register(affection.FlushTaskName, affection.GetManager().Flush)
-	go components.FlushWorker.Run(ctx)
+	// The snapshot scheduler outlives the producer context. Stop performs its
+	// final flush after all producers (including admin and hooks) have finished.
+	go components.FlushWorker.Run(context.Background())
 
-	go admin.Start(ctx, func() error {
-		if err := config.ReloadRuntimeConfig(); err != nil {
-			return err
-		}
-		aifunction.ReloadClient()
-		aifunction.ResetRateLimiter()
-		aifunction.ResetAIConcurrencyLimiter()
-		runtimeHandle.Replace(NewAgentRuntime())
-		return nil
-	}, persistence)
+	components.workers.Go(func() {
+		admin.Start(ctx, func() error {
+			if err := config.ReloadRuntimeConfig(); err != nil {
+				return err
+			}
+			aifunction.ReloadClient()
+			aifunction.ResetRateLimiter()
+			aifunction.ResetAIConcurrencyLimiter()
+			runtimeHandle.Replace(NewAgentRuntime())
+			return nil
+		}, persistence)
+	})
 
 	success = true
 	return components, nil
 }
 
-func (c *Components) Stop() error {
-	if c == nil {
-		return nil
-	}
-	var stopErr error
-	if c.FlushWorker != nil {
-		stopErr = c.FlushWorker.Stop()
-	}
-	if c.Persistence != nil {
-		llm.SetAuditDatabase(nil)
-		assets.SetDatabase(nil)
-		utils.SetRuntimeLogSink(nil)
-		if err := c.Persistence.Close(); err != nil {
-			if stopErr != nil {
-				return fmt.Errorf("stop flush worker: %v; close persistence: %w", stopErr, err)
-			}
-			return err
-		}
-	}
-	return stopErr
-}
-
-func StartWorkers(ctx context.Context, conn *websocket.Conn, components *Components) <-chan error {
+func StartWorkers(ctx context.Context, conn *websocket.Conn, components *Components) (<-chan error, <-chan struct{}) {
 	done := make(chan error, 1)
+	workersDone := make(chan struct{})
 	if components == nil {
 		done <- fmt.Errorf("components are nil")
-		return done
+		close(workersDone)
+		return done, workersDone
+	}
+	var workers sync.WaitGroup
+	start := func(run func()) bool {
+		workers.Add(1)
+		if !components.workers.Go(func() { defer workers.Done(); run() }) {
+			workers.Done()
+			return false
+		}
+		return true
 	}
 
 	rawMsgChan := make(chan model.Msg, 100)
 	aggregatedMsgChan := make(chan model.Msg, 100)
 
 	if components.Groups != nil {
-		go components.Groups.Run(ctx, conn)
+		start(func() { components.Groups.Run(ctx, conn) })
 	}
-	go func() {
+	if !start(func() {
 		if components.Groups != nil {
 			done <- startMessageReceiver(conn, rawMsgChan, ctx, components.Groups.Observe)
 		} else {
 			done <- startMessageReceiver(conn, rawMsgChan, ctx)
 		}
-	}()
+	}) {
+		done <- context.Canceled
+	}
 	connect.StartKeepalive(ctx, conn)
-	go inbound.NewMessageAggregator().Run(ctx, rawMsgChan, aggregatedMsgChan)
-	go startAgentMessageProcessor(
-		conn,
-		aggregatedMsgChan,
-		components.MessagePipeline,
-		components.AgentRuntime,
-		components.EventStore,
-		components.NaturalScheduler,
-		ctx,
-	)
+	start(func() { inbound.NewMessageAggregator().Run(ctx, rawMsgChan, aggregatedMsgChan) })
+	start(func() {
+		startAgentMessageProcessor(
+			conn,
+			aggregatedMsgChan,
+			components.MessagePipeline,
+			components.AgentRuntime,
+			components.EventStore,
+			components.NaturalScheduler,
+			ctx,
+		)
+	})
 
 	cfg := config.GetConfig()
 	sessionID := state.PrivateSessionID(cfg.TargetId)
 	if components.NaturalScheduler != nil {
-		go startScheduler(conn, components.NaturalScheduler, components.AgentRuntime, components.EventStore, ctx, sessionID, cfg.TargetId)
+		start(func() {
+			startScheduler(conn, components.NaturalScheduler, components.AgentRuntime, components.EventStore, ctx, sessionID, cfg.TargetId)
+		})
 	}
-	go StartStatusMonitor(ctx, sessionID)
-	return done
+	start(func() { StartStatusMonitor(ctx, sessionID) })
+	go func() { workers.Wait(); close(workersDone) }()
+	return done, workersDone
 }
 
 func NewAgentRuntime() *agent.Runtime {

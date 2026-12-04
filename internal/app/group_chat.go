@@ -462,7 +462,7 @@ func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id i
 	})
 	result, err := runtime.RunTurn(ctx, turn)
 	if len(result.Events) > 0 && g.events != nil {
-		err = errors.Join(err, g.events.Append(ctx, result.Events...))
+		err = errors.Join(err, g.events.Append(context.WithoutCancel(ctx), result.Events...))
 	}
 	if err != nil {
 		return false, err

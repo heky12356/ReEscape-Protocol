@@ -23,7 +23,7 @@ func replayTestStores(t *testing.T, run func(*testing.T, ReplayStore)) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { p.Close() })
-		run(t, NewHookedStore(NewSQLiteEventStore(p.Database()), nil))
+		run(t, NewHookedStore(NewSQLiteEventStore(p), nil))
 	})
 }
 
@@ -108,7 +108,7 @@ func TestSQLiteReplayDoesNotTreatSequenceHolesAsHistoryLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	store := NewSQLiteEventStore(p.Database())
+	store := NewSQLiteEventStore(p)
 	ctx := context.Background()
 	event := Event{ID: "same", Type: "probe"}
 	// Reusing the same timestamp is required for idempotent append.

@@ -63,7 +63,7 @@ func TestReadModelPaginationAndSessionSummary(t *testing.T) {
 		t.Fatalf("session filter: %+v %v", filtered, err)
 	}
 	// The list must use its stored summary even if the full payload is unreadable.
-	if _, err := p.Database().Exec("UPDATE sessions SET payload_json = '{' WHERE id = 'a'"); err != nil {
+	if _, err := p.ExecWrite(context.Background(), "UPDATE sessions SET payload_json = '{' WHERE id = 'a'"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := query.Page(ctx, "sessions", QueryOptions{SessionID: "a"}); err != nil {

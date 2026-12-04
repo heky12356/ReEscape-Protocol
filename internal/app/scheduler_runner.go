@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -68,7 +69,8 @@ func startScheduler(c *websocket.Conn, scheduler *scheduler.NaturalScheduler, ag
 func sendScheduledTurn(ctx context.Context, c *websocket.Conn, scheduler *scheduler.NaturalScheduler,
 	agentRuntime *agent.RuntimeHandle, eventStore eventlog.Store, sessionID string, targetUserID int64,
 	claimedIntentID string,
-) error {
+) (returnErr error) {
+	defer func() { returnErr = errors.Join(returnErr, state.GetManager().Flush()) }()
 	if agentRuntime == nil {
 		scheduler.ReleaseClaim(sessionID)
 		scheduler.ReleaseIntent(claimedIntentID)
@@ -130,7 +132,7 @@ func sendScheduledAgentMessage(ctx context.Context, c *websocket.Conn, scheduler
 	reply := strings.TrimSpace(result.FinalReply.Content)
 	if !result.ShouldSend || reply == "" {
 		if eventStore != nil {
-			if err := eventStore.Append(ctx, result.Events...); err != nil {
+			if err := eventStore.Append(context.WithoutCancel(ctx), result.Events...); err != nil {
 				utils.Warn("append proactive agent events failed: %v", err)
 			}
 		}
@@ -148,7 +150,7 @@ func sendScheduledAgentMessage(ctx context.Context, c *websocket.Conn, scheduler
 			},
 		})
 		if eventStore != nil {
-			if err := eventStore.Append(ctx, result.Events...); err != nil {
+			if err := eventStore.Append(context.WithoutCancel(ctx), result.Events...); err != nil {
 				utils.Warn("append proactive agent events failed: %v", err)
 			}
 		}
@@ -180,7 +182,7 @@ func sendScheduledAgentMessage(ctx context.Context, c *websocket.Conn, scheduler
 	result.Events = append(result.Events, resultEvents...)
 	if delivery.Status != service.DeliveryResultDelivered && delivery.Status != service.DeliveryResultPartial {
 		if eventStore != nil {
-			if err := eventStore.Append(ctx, result.Events...); err != nil {
+			if err := eventStore.Append(context.WithoutCancel(ctx), result.Events...); err != nil {
 				utils.Warn("append proactive agent events failed: %v", err)
 			}
 		}
@@ -209,7 +211,7 @@ func sendScheduledAgentMessage(ctx context.Context, c *websocket.Conn, scheduler
 		})
 	}
 	if eventStore != nil {
-		if err := eventStore.Append(ctx, result.Events...); err != nil {
+		if err := eventStore.Append(context.WithoutCancel(ctx), result.Events...); err != nil {
 			utils.Warn("append proactive agent events failed: %v", err)
 		}
 	}

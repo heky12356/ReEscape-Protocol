@@ -2,10 +2,11 @@ package llm
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"sync/atomic"
 	"time"
+
+	"project-yume/internal/storage"
 
 	openai "github.com/sashabaranov/go-openai"
 )
@@ -17,13 +18,13 @@ func WithRequestScope(ctx context.Context, sessionID, turnID string) context.Con
 	return context.WithValue(ctx, requestScopeKey{}, RequestScope{sessionID, turnID})
 }
 
-var auditDatabase atomic.Pointer[sql.DB]
+var auditPersistence atomic.Pointer[storage.Persistence]
 
-func SetAuditDatabase(db *sql.DB) { auditDatabase.Store(db) }
+func SetAuditPersistence(p *storage.Persistence) { auditPersistence.Store(p) }
 
 func beginAudit(ctx context.Context, id string, task Task, provider string, request openai.ChatCompletionRequest) (func(openai.ChatCompletionResponse, error) error, error) {
-	db := auditDatabase.Load()
-	if db == nil {
+	p := auditPersistence.Load()
+	if p == nil {
 		return func(openai.ChatCompletionResponse, error) error { return nil }, nil
 	}
 	scope, _ := ctx.Value(requestScopeKey{}).(RequestScope)
@@ -31,7 +32,7 @@ func beginAudit(ctx context.Context, id string, task Task, provider string, requ
 	if err != nil {
 		return nil, err
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO llm_requests(id,session_id,turn_id,task,provider,model,created_at,request_json) VALUES(?,?,?,?,?,?,?,?)`, id, scope.SessionID, scope.TurnID, task.String(), provider, request.Model, time.Now().UTC().Format(time.RFC3339Nano), string(data))
+	_, err = p.ExecWrite(ctx, `INSERT INTO llm_requests(id,session_id,turn_id,task,provider,model,created_at,request_json) VALUES(?,?,?,?,?,?,?,?)`, id, scope.SessionID, scope.TurnID, task.String(), provider, request.Model, time.Now().UTC().Format(time.RFC3339Nano), string(data))
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +44,7 @@ func beginAudit(ctx context.Context, id string, task Task, provider string, requ
 		}
 		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, saveErr := db.ExecContext(saveCtx, `UPDATE llm_requests SET completed_at=?,response_json=?,error=? WHERE id=?`, time.Now().UTC().Format(time.RFC3339Nano), string(encoded), message, id)
+		_, saveErr := p.ExecWrite(saveCtx, `UPDATE llm_requests SET completed_at=?,response_json=?,error=? WHERE id=?`, time.Now().UTC().Format(time.RFC3339Nano), string(encoded), message, id)
 		return saveErr
 	}, nil
 }

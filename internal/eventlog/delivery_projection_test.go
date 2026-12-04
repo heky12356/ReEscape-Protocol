@@ -15,7 +15,7 @@ func TestDeliveryProjectionIgnoresIntentItemsAndLateStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	store := NewSQLiteEventStore(p.Database())
+	store := NewSQLiteEventStore(p)
 	ctx := context.Background()
 	at := time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)
 	sequence := []Event{
@@ -46,7 +46,7 @@ func TestDeliveryProjectionIgnoresIntentItemsAndLateStarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := storage.RebuildDeliveryReadModels(ctx, p.Database()); err != nil {
+	if err := storage.RebuildDeliveryReadModels(ctx, p); err != nil {
 		t.Fatal(err)
 	}
 	rebuilt, err := q.Get(ctx, "deliveries", "d")
@@ -65,7 +65,7 @@ func TestDeliveryProjectionDuplicateConflictAndRebuildRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	store := NewSQLiteEventStore(p.Database())
+	store := NewSQLiteEventStore(p)
 	ctx := context.Background()
 	event := Event{ID: "one", Type: "reply_delivered", DeliveryID: "d", CreatedAt: time.Now(), Data: map[string]any{"message_id": int64(9007199254740993)}}
 	if err := store.Append(ctx, event, event); err != nil {
@@ -94,10 +94,10 @@ func TestDeliveryProjectionDuplicateConflictAndRebuildRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Database().Exec("INSERT INTO events(id,type,created_at,payload_json) VALUES ('bad','bad','','{')"); err != nil {
+	if _, err := p.ExecWrite(context.Background(), "INSERT INTO events(id,type,created_at,payload_json) VALUES ('bad','bad','','{')"); err != nil {
 		t.Fatal(err)
 	}
-	if err := storage.RebuildDeliveryReadModels(ctx, p.Database()); err == nil {
+	if err := storage.RebuildDeliveryReadModels(ctx, p); err == nil {
 		t.Fatal("corrupt fact accepted")
 	}
 	after, err := q.Get(ctx, "deliveries", "d")
@@ -112,7 +112,7 @@ func TestDeliveryProjectionAllTerminalStatusesAndEqualTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	store := NewSQLiteEventStore(p.Database())
+	store := NewSQLiteEventStore(p)
 	ctx := context.Background()
 	at := time.Now()
 	for _, example := range []struct{ kind, status string }{

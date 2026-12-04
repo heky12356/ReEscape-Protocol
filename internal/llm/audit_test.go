@@ -17,8 +17,8 @@ func TestRequestAuditPersistsExactBodyAndFailureWithinSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	SetAuditDatabase(p.Database())
-	defer SetAuditDatabase(nil)
+	SetAuditPersistence(p)
+	defer SetAuditPersistence(nil)
 	want := errors.New("provider unavailable")
 	o, _ := NewOrchestrator([]Provider{&testProvider{name: "fake", err: want}}, map[Task]string{TaskReply: "reply-model"})
 	req := openai.ChatCompletionRequest{Messages: []openai.ChatCompletionMessage{{Role: "system", Content: "test personality"}, {Role: "user", Content: "群聊正文"}}, MaxTokens: 123, Temperature: .2}

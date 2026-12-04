@@ -37,8 +37,8 @@ func TestImageAdaptationUsesActualTaskModelAndAuditsThePreparedRequest(t *testin
 		t.Fatal(err)
 	}
 	defer persistence.Close()
-	SetAuditDatabase(persistence.Database())
-	defer SetAuditDatabase(nil)
+	SetAuditPersistence(persistence)
+	defer SetAuditPersistence(nil)
 	provider := &imageCaptureProvider{}
 	orchestrator, _ := NewOrchestrator([]Provider{provider}, map[Task]string{TaskReply: "deepseek-ai/DeepSeek-V4.1-Flash", TaskMemory: "deepseek-v4-pro"})
 	const imageBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,11 +86,11 @@ func TestSQLiteSnapshotStoreRoundTripsAndKeepsBackup(t *testing.T) {
 		t.Fatalf("load current snapshot = %q, %v", data, err)
 	}
 
-	store, ok := persistence.Snapshots.(*SQLiteSnapshotStore)
+	_, ok := persistence.Snapshots.(*SQLiteSnapshotStore)
 	if !ok {
 		t.Fatal("expected SQLite snapshot store")
 	}
-	if _, err := store.database.Exec("UPDATE snapshots SET data = ? WHERE name = ?", []byte("{"), "state.json"); err != nil {
+	if _, err := persistence.ExecWrite(context.Background(), "UPDATE snapshots SET data = ? WHERE name = ?", []byte("{"), "state.json"); err != nil {
 		t.Fatalf("corrupt current snapshot: %v", err)
 	}
 	data, err = persistence.Snapshots.Load("state.json")
@@ -104,7 +105,7 @@ func TestSQLiteMigrationIsIdempotent(t *testing.T) {
 		t.Fatalf("open SQLite persistence: %v", err)
 	}
 	database := persistence.Database()
-	if err := migrateSQLite(database); err != nil {
+	if err := persistence.Write(context.Background(), func(_ context.Context, db *sql.DB) error { return migrateSQLite(db) }); err != nil {
 		t.Fatalf("rerun SQLite migrations: %v", err)
 	}
 	var count int

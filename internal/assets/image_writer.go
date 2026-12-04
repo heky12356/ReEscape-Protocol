@@ -69,8 +69,8 @@ func SaveImageAsset(ctx context.Context, request SaveImageAssetRequest) (SaveIma
 	if err != nil {
 		return SaveImageAssetResult{}, err
 	}
-	if db := assetDatabase.Load(); db != nil {
-		return saveDatabaseAsset(db, request, data, contentType)
+	if p := assetPersistence.Load(); p != nil {
+		return saveDatabaseAsset(p, request, data, contentType)
 	}
 
 	dir := currentImageAssetDir()

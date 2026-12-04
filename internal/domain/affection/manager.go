@@ -19,11 +19,12 @@ type Storage struct {
 }
 
 type Manager struct {
-	mu     sync.RWMutex
-	states map[int64]*State
-	policy Policy
-	store  storage.SnapshotStore
-	dirty  storage.DirtyMarker
+	flushMu sync.Mutex
+	mu      sync.RWMutex
+	states  map[int64]*State
+	policy  Policy
+	store   storage.SnapshotStore
+	dirty   storage.DirtyMarker
 }
 
 var manager = &Manager{
@@ -66,6 +67,8 @@ func (m *Manager) ConfigurePersistence(store storage.SnapshotStore, dirty storag
 }
 
 func (m *Manager) Flush() error {
+	m.flushMu.Lock()
+	defer m.flushMu.Unlock()
 	m.mu.RLock()
 	store := m.store
 	snapshot := m.snapshotLocked()

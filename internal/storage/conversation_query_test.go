@@ -70,7 +70,7 @@ func TestConversationLifecycleAndBoundedPages(t *testing.T) {
 		}
 	}
 	// A message page and session summary do not deserialize the full session.
-	if _, err := p.Database().Exec("UPDATE sessions SET payload_json='{' WHERE id='s'"); err != nil {
+	if _, err := p.ExecWrite(context.Background(), "UPDATE sessions SET payload_json='{' WHERE id='s'"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := query.SessionSummary(ctx, "s"); err != nil {
@@ -102,14 +102,14 @@ func TestConversationMigrationBackfillsExistingSessions(t *testing.T) {
 	}
 	// Recreate precisely the pre-v4 schema. Existing facts must survive upgrade.
 	for _, statement := range []string{"DROP TABLE conversation_messages", "DROP TABLE conversation_revisions", "DELETE FROM schema_migrations WHERE version>=4"} {
-		if _, err := db.Exec(statement); err != nil {
+		if _, err := p.ExecWrite(context.Background(), statement); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := migrateSQLite(db); err != nil {
+	if err := p.Write(context.Background(), func(_ context.Context, db *sql.DB) error { return migrateSQLite(db) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrateSQLite(db); err != nil {
+	if err := p.Write(context.Background(), func(_ context.Context, db *sql.DB) error { return migrateSQLite(db) }); err != nil {
 		t.Fatal(err)
 	}
 	page, err := NewSQLiteQueryStore(db).Messages(context.Background(), "legacy", 10, "")
@@ -149,11 +149,11 @@ func TestConversationMigrationFailureRollsBack(t *testing.T) {
 		"DELETE FROM schema_migrations WHERE version>=4",
 		`INSERT INTO sessions(id,user_id,updated_at,payload_json,summary_json) VALUES('bad',42,'2026-01-01T00:00:00Z','{"conversation":"invalid"}','{}')`,
 	} {
-		if _, err := db.Exec(statement); err != nil {
+		if _, err := p.ExecWrite(context.Background(), statement); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := migrateSQLite(db); err == nil {
+	if err := p.Write(context.Background(), func(_ context.Context, db *sql.DB) error { return migrateSQLite(db) }); err == nil {
 		t.Fatal("invalid legacy conversation accepted")
 	}
 	var version, tables int

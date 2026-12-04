@@ -133,10 +133,23 @@ func (w *FlushWorker) Run(ctx context.Context) {
 			w.setStopError(w.flushDirty())
 			return
 		case <-w.signal:
-			resetTimer()
+			// Bound dirty-state latency even under continuous traffic. This is a
+			// flush window, not a debounce that can be postponed indefinitely.
+			if timerCh == nil {
+				resetTimer()
+			}
 		case <-timerCh:
 			w.flushDirty()
 			stopTimer()
+			w.mu.Lock()
+			pending := false
+			for _, task := range w.tasks {
+				pending = pending || task.dirty
+			}
+			w.mu.Unlock()
+			if pending {
+				resetTimer()
+			}
 		}
 	}
 }

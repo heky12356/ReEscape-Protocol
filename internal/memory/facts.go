@@ -36,10 +36,11 @@ type FactMemory struct {
 }
 
 type FactManager struct {
-	mu    sync.RWMutex
-	facts map[int64][]*FactMemory
-	store storage.SnapshotStore
-	dirty storage.DirtyMarker
+	flushMu sync.Mutex
+	mu      sync.RWMutex
+	facts   map[int64][]*FactMemory
+	store   storage.SnapshotStore
+	dirty   storage.DirtyMarker
 }
 
 var factManager *FactManager
@@ -281,6 +282,8 @@ func (fm *FactManager) ConfigurePersistence(store storage.SnapshotStore, dirty s
 }
 
 func (fm *FactManager) Flush() error {
+	fm.flushMu.Lock()
+	defer fm.flushMu.Unlock()
 	fm.mu.RLock()
 	store := fm.store
 	snapshot := fm.snapshotLocked()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -243,6 +244,7 @@ type server struct {
 }
 
 func Start(ctx context.Context, reloadRuntimeConfig func() error, persistence *storage.Persistence) {
+	ctx, cancelServer := context.WithCancel(ctx)
 	s := &server{
 		webDistDir:          filepath.Clean("./web/dist"),
 		reloadRuntimeConfig: reloadRuntimeConfig,
@@ -267,13 +269,34 @@ func Start(ctx context.Context, reloadRuntimeConfig func() error, persistence *s
 	listenAddr := listenHost + ":" + httpPort
 
 	engine := s.routes()
+	var requestMu sync.Mutex
+	var requests sync.WaitGroup
+	closing := false
 	httpServer := &http.Server{
-		Addr:    listenAddr,
-		Handler: engine,
+		Addr:        listenAddr,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requestMu.Lock()
+			if closing {
+				requestMu.Unlock()
+				http.Error(w, "server is shutting down", http.StatusServiceUnavailable)
+				return
+			}
+			requests.Add(1)
+			requestMu.Unlock()
+			defer requests.Done()
+			engine.ServeHTTP(w, r)
+		}),
 	}
 
+	shutdownDone := make(chan struct{})
+	defer func() { cancelServer(); <-shutdownDone }()
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
+		requestMu.Lock()
+		closing = true
+		requestMu.Unlock()
 		s.transfersMu.Lock()
 		s.transfersClosed = true
 		manager := s.transfers
@@ -292,11 +315,11 @@ func Start(ctx context.Context, reloadRuntimeConfig func() error, persistence *s
 		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		_ = httpServer.Shutdown(shutdownCtx)
-		select {
-		case <-managerDone:
-		case <-shutdownCtx.Done():
+		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			_ = httpServer.Close()
 		}
+		requests.Wait()
+		<-managerDone
 	}()
 
 	utils.Info("admin web server listening on %s", listenAddr)
@@ -648,18 +671,34 @@ func (s *server) handleReady(c *gin.Context) {
 		resp.Checks["onebot"] = "ok"
 	}
 
-	if err := ensureDirWritable(cfg.DataDir); err != nil {
+	if s.persistence != nil && s.persistence.Status().Backend == storage.BackendSQLite {
+		// SQLite logging needs no logs directory. Probe the actual database and
+		// its directory (WAL/SHM), rather than an unrelated configured LOG_DIR.
+		status := s.persistence.Status()
+		err := s.persistence.CheckReady(c.Request.Context())
+		if err == nil {
+			err = ensureDirWritable(filepath.Dir(status.DatabasePath))
+		}
+		if err != nil {
+			resp.Status = "degraded"
+			resp.Checks["sqlite"] = err.Error()
+		} else {
+			resp.Checks["sqlite"] = "ok"
+		}
+	} else if err := ensureDirWritable(cfg.DataDir); err != nil {
 		resp.Status = "degraded"
 		resp.Checks["data_dir"] = err.Error()
 	} else {
 		resp.Checks["data_dir"] = "ok"
 	}
 
-	if err := ensureDirWritable(currentLogDir()); err != nil {
-		resp.Status = "degraded"
-		resp.Checks["log_dir"] = err.Error()
-	} else {
-		resp.Checks["log_dir"] = "ok"
+	if (s.persistence == nil || s.persistence.Status().Backend != storage.BackendSQLite) && (cfg.LogToFile || cfg.EnableAIRawLog) {
+		if err := ensureDirWritable(currentLogDir()); err != nil {
+			resp.Status = "degraded"
+			resp.Checks["log_dir"] = err.Error()
+		} else {
+			resp.Checks["log_dir"] = "ok"
+		}
 	}
 
 	status := http.StatusOK

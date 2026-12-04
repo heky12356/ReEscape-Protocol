@@ -14,13 +14,13 @@ func TestLearnedImagesAreDatabaseBlobsAndSurviveReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	SetDatabase(p.Database())
-	defer SetDatabase(nil)
+	SetPersistence(p)
+	defer SetPersistence(nil)
 	cfg := config.GetConfig()
 	old := cfg.ImageAssetIndexFile
 	cfg.ImageAssetIndexFile = t.TempDir() + "/missing.json"
 	defer func() { cfg.ImageAssetIndexFile = old }()
-	result, err := saveDatabaseAsset(p.Database(), SaveImageAssetRequest{ID: "test-image", Title: "群表情"}, []byte("image-data"), "image/png")
+	result, err := saveDatabaseAsset(p, SaveImageAssetRequest{ID: "test-image", Title: "群表情"}, []byte("image-data"), "image/png")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestLearnedImagesAreDatabaseBlobsAndSurviveReload(t *testing.T) {
 	if err != nil || !strings.HasPrefix(cq, "base64://") {
 		t.Fatal(cq, err)
 	}
-	if _, err = saveDatabaseAsset(p.Database(), SaveImageAssetRequest{ID: "test-image"}, []byte("duplicate"), "image/png"); err == nil {
+	if _, err = saveDatabaseAsset(p, SaveImageAssetRequest{ID: "test-image"}, []byte("duplicate"), "image/png"); err == nil {
 		t.Fatal("duplicate overwrite was allowed")
 	}
 }

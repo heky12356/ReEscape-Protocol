@@ -186,10 +186,10 @@ func (p *Persistence) BackupSQLite(ctx context.Context, destination string) (Bac
 	if p == nil || !p.Status().Ready || p.Status().Backend != BackendSQLite {
 		return BackupReport{}, fmt.Errorf("active SQLite persistence is required")
 	}
-	return backupSQLite(ctx, p.database, destination)
+	return backupSQLite(ctx, p.database, destination, p.writer)
 }
 
-func backupSQLite(ctx context.Context, db *sql.DB, destination string) (BackupReport, error) {
+func backupSQLite(ctx context.Context, db *sql.DB, destination string, writers ...*Writer) (BackupReport, error) {
 	var report BackupReport
 	destination, err := filepath.Abs(destination)
 	if err != nil {
@@ -211,7 +211,16 @@ func backupSQLite(ctx context.Context, db *sql.DB, destination string) (BackupRe
 	staged := temporary.Name()
 	temporary.Close()
 	defer os.Remove(staged)
-	if _, err := db.ExecContext(ctx, "VACUUM main INTO ?", staged); err != nil {
+	vacuum := func(ctx context.Context, db *sql.DB) error {
+		_, err := db.ExecContext(ctx, "VACUUM main INTO ?", staged)
+		return err
+	}
+	if len(writers) > 0 && writers[0] != nil {
+		err = writers[0].Write(ctx, 0, vacuum)
+	} else {
+		err = vacuum(ctx, db)
+	}
+	if err != nil {
 		return report, fmt.Errorf("create SQLite backup: %w", err)
 	}
 	if err := syncFile(staged); err != nil {

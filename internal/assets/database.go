@@ -1,18 +1,21 @@
 package assets
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sync/atomic"
+
+	"project-yume/internal/storage"
 )
 
-var assetDatabase atomic.Pointer[sql.DB]
+var assetPersistence atomic.Pointer[storage.Persistence]
 
-func SetDatabase(db *sql.DB) { assetDatabase.Store(db) }
+func SetPersistence(p *storage.Persistence) { assetPersistence.Store(p) }
 
-func saveDatabaseAsset(db *sql.DB, request SaveImageAssetRequest, data []byte, contentType string) (SaveImageAssetResult, error) {
+func saveDatabaseAsset(p *storage.Persistence, request SaveImageAssetRequest, data []byte, contentType string) (SaveImageAssetResult, error) {
 	asset := normalizeImageAsset(ImageAsset{ID: request.ID, File: "sqlite:" + request.ID, Title: request.Title, Description: request.Description, Tags: request.Tags, Enabled: true})
 	if asset.Title == "" {
 		asset.Title = asset.ID
@@ -22,7 +25,7 @@ func saveDatabaseAsset(db *sql.DB, request SaveImageAssetRequest, data []byte, c
 	if request.Overwrite {
 		query += ` ON CONFLICT(name) DO UPDATE SET metadata_json=excluded.metadata_json,content=excluded.content`
 	}
-	if _, err := db.Exec(query, "image:"+request.ID, "image", string(metadata), data); err != nil {
+	if _, err := p.ExecWrite(context.Background(), query, "image:"+request.ID, "image", string(metadata), data); err != nil {
 		return SaveImageAssetResult{}, fmt.Errorf("store image in SQLite: %w", err)
 	}
 	return SaveImageAssetResult{Asset: asset, Bytes: int64(len(data)), ContentType: contentType}, nil
@@ -50,12 +53,12 @@ func databaseAssets(db *sql.DB) ([]ImageAsset, error) {
 }
 
 func databaseCQImage(id string) (string, error) {
-	db := assetDatabase.Load()
-	if db == nil {
+	p := assetPersistence.Load()
+	if p == nil {
 		return "", fmt.Errorf("asset database unavailable")
 	}
 	var data []byte
-	if err := db.QueryRow("SELECT content FROM binary_outputs WHERE name=? AND kind='image'", "image:"+id).Scan(&data); err != nil {
+	if err := p.Database().QueryRow("SELECT content FROM binary_outputs WHERE name=? AND kind='image'", "image:"+id).Scan(&data); err != nil {
 		return "", err
 	}
 	return "base64://" + base64.StdEncoding.EncodeToString(data), nil

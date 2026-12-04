@@ -36,6 +36,7 @@ type ProfilePatch struct {
 }
 
 type ProfileManager struct {
+	flushMu  sync.Mutex
 	mu       sync.RWMutex
 	profiles map[int64]*UserProfile
 	store    storage.SnapshotStore
@@ -142,6 +143,8 @@ func (pm *ProfileManager) ConfigurePersistence(store storage.SnapshotStore, dirt
 }
 
 func (pm *ProfileManager) Flush() error {
+	pm.flushMu.Lock()
+	defer pm.flushMu.Unlock()
 	pm.mu.RLock()
 	store := pm.store
 	snapshot := pm.snapshotLocked()

@@ -131,7 +131,11 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 				continue
 			}
 
-			admitAgentMessage(ctx, msg, &messageCtx, eventStore, naturalScheduler)
+			if err := admitAgentMessage(ctx, msg, &messageCtx, eventStore, naturalScheduler); err != nil {
+				clearPendingUserTurnIfMarked(sessionID, messageCtx.UserRevision)
+				utils.Error("persist incoming conversation failed: %v", err)
+				continue
+			}
 			workers.Add(1)
 			go func(message model.Msg, admitted handler.MessageContext) {
 				defer workers.Done()
@@ -146,7 +150,7 @@ func startAgentMessageProcessor(c *websocket.Conn, msgChan chan model.Msg,
 // older turn can never publish after a newer message has superseded it.
 func admitAgentMessage(ctx context.Context, msg model.Msg, messageCtx *handler.MessageContext,
 	eventStore eventlog.Store, naturalScheduler *scheduler.NaturalScheduler,
-) {
+) error {
 	sessionID := messageCtx.SessionID
 	state.GetManager().EnsureSession(sessionID, msg.User_id, msg.Group_id, msg.Type)
 	messageCtx.UserRevision = state.GetManager().BeginUserTurnRevision(sessionID, msg.UserRevision, messageCtx.StartedAt)
@@ -164,6 +168,7 @@ func admitAgentMessage(ctx context.Context, msg model.Msg, messageCtx *handler.M
 	if naturalScheduler != nil && !state.GetManager().GetProactiveSchedule(sessionID).Manual {
 		naturalScheduler.RescheduleFrom(sessionID, messageCtx.EndedAt)
 	}
+	return state.GetManager().Flush()
 }
 
 func runAdmittedAgentMessage(ctx context.Context, c *websocket.Conn, msg model.Msg,
@@ -180,7 +185,12 @@ func runAdmittedAgentMessage(ctx context.Context, c *websocket.Conn, msg model.M
 		state.GetManager().EndUserTurnRevision(sessionID, messageCtx.UserRevision, time.Now())
 		userTurnEnded = true
 	}
-	defer endUserTurn()
+	defer func() {
+		endUserTurn()
+		if err := state.GetManager().Flush(); err != nil {
+			utils.Error("persist completed conversation failed: %v", err)
+		}
+	}()
 
 	utils.Infow("message processing started",
 		utils.String("request_id", messageCtx.RequestID),
@@ -312,7 +322,7 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 		if errors.Is(err, context.Canceled) {
 			// Preserve facts from tools that finished before supersession.
 			if eventStore != nil && len(agentResult.Events) > 0 {
-				if appendErr := eventStore.Append(ctx, agentResult.Events...); appendErr != nil {
+				if appendErr := eventStore.Append(context.WithoutCancel(ctx), agentResult.Events...); appendErr != nil {
 					utils.Warn("append superseded agent events failed: %v", appendErr)
 				}
 			}
@@ -320,11 +330,11 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 		}
 		if eventStore != nil {
 			if len(agentResult.Events) > 0 {
-				if appendErr := eventStore.Append(ctx, agentResult.Events...); appendErr != nil {
+				if appendErr := eventStore.Append(context.WithoutCancel(ctx), agentResult.Events...); appendErr != nil {
 					utils.Warn("append agent failure details failed: %v", appendErr)
 				}
 			}
-			appendErr := eventStore.Append(ctx, eventlog.Event{
+			appendErr := eventStore.Append(context.WithoutCancel(ctx), eventlog.Event{
 				Type: "agent_turn_failed", RequestID: messageCtx.RequestID, TurnID: messageCtx.RequestID,
 				SessionID: messageCtx.SessionID, UserID: messageCtx.UserID,
 				Actor: "runtime", Message: err.Error(), CreatedAt: time.Now(),
@@ -347,7 +357,7 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 		agentResult.Events = append(agentResult.Events, deliveryEvents(delivery, messageCtx.UserID)...)
 		if delivery.Status != service.DeliveryResultDelivered && delivery.Status != service.DeliveryResultPartial {
 			if eventStore != nil {
-				if appendErr := eventStore.Append(ctx, agentResult.Events...); appendErr != nil {
+				if appendErr := eventStore.Append(context.WithoutCancel(ctx), agentResult.Events...); appendErr != nil {
 					utils.Warn("append agent events failed: %v", appendErr)
 				}
 			}
@@ -358,7 +368,7 @@ func processMessageTurn(ctx context.Context, c *websocket.Conn, messageCtx handl
 		memory.GetStyleManager().RecordUsage(cfg.Character, messageCtx.UserID, messageCtx.SessionID, service.BuildAssistantTranscript(reply), turn.UsedStyleIDs())
 	}
 	if eventStore != nil {
-		if appendErr := eventStore.Append(ctx, agentResult.Events...); appendErr != nil {
+		if appendErr := eventStore.Append(context.WithoutCancel(ctx), agentResult.Events...); appendErr != nil {
 			utils.Warn("append agent events failed: %v", appendErr)
 		}
 	}
@@ -448,7 +458,7 @@ func appendTurnGateEvent(ctx context.Context, store eventlog.Store, eventType st
 	if store == nil {
 		return
 	}
-	if err := store.Append(ctx, eventlog.Event{
+	if err := store.Append(context.WithoutCancel(ctx), eventlog.Event{
 		Type:      eventType,
 		SessionID: sessionID,
 		UserID:    userID,

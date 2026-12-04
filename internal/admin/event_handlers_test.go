@@ -21,7 +21,7 @@ func setupReplayAdmin(t *testing.T, backend string) (*server, eventlog.ReplaySto
 	p, _ := setupStateAdmin(t, backend)
 	var store eventlog.ReplayStore
 	if backend == "sqlite" {
-		store = eventlog.NewSQLiteEventStore(p.Database())
+		store = eventlog.NewSQLiteEventStore(p)
 	} else {
 		file, err := eventlog.NewFileStore(nil, nil)
 		if err != nil {
@@ -211,7 +211,7 @@ func TestEventStreamRevokesExistingCookieConnection(t *testing.T) {
 
 func TestEventCursorsKeepInt64Precision(t *testing.T) {
 	admin, _, server := setupReplayAdmin(t, "sqlite")
-	_, err := admin.persistence.Database().Exec(`INSERT INTO events(cursor,id,type,created_at,payload_json) VALUES(9007199254740993,'large','probe','2026-01-01T00:00:00Z','{"id":"large","type":"probe"}')`)
+	_, err := admin.persistence.ExecWrite(context.Background(), `INSERT INTO events(cursor,id,type,created_at,payload_json) VALUES(9007199254740993,'large','probe','2026-01-01T00:00:00Z','{"id":"large","type":"probe"}')`)
 	if err != nil {
 		t.Fatal(err)
 	}

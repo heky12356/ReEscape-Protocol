@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -41,7 +42,7 @@ func TestGroupConfigReloadFailureRestoresConfigFileAndEnvironment(t *testing.T) 
 
 func TestRequestInspectionRequiresAuthAndMatchingSession(t *testing.T) {
 	p, engine := setupStateAdmin(t, "sqlite")
-	_, err := p.Database().Exec(`INSERT INTO llm_requests(id,session_id,turn_id,task,provider,model,created_at,request_json) VALUES('r1','group:42','t','reply','test','model','now','{"messages":[]}')`)
+	_, err := p.ExecWrite(context.Background(), `INSERT INTO llm_requests(id,session_id,turn_id,task,provider,model,created_at,request_json) VALUES('r1','group:42','t','reply','test','model','now','{"messages":[]}')`)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,6 +29,8 @@ type Dispatcher struct {
 	observe      []ObserveHook
 	timeout      time.Duration
 	errorHandler func(error)
+	closing      bool
+	pending      sync.WaitGroup
 }
 
 func NewDispatcher(options HookOptions) *Dispatcher {
@@ -84,14 +86,21 @@ func (d *Dispatcher) After(events []Event) {
 	if d == nil || len(events) == 0 {
 		return
 	}
-	d.mu.RLock()
-	hooks := append([]ObserveHook(nil), d.observe...)
-	timeout := d.timeout
-	d.mu.RUnlock()
-	if len(hooks) == 0 {
+	d.mu.Lock()
+	if d.closing {
+		d.mu.Unlock()
 		return
 	}
+	hooks := append([]ObserveHook(nil), d.observe...)
+	timeout := d.timeout
+	if len(hooks) == 0 {
+		d.mu.Unlock()
+		return
+	}
+	d.pending.Add(1)
+	d.mu.Unlock()
 	go func() {
+		defer d.pending.Done()
 		for _, event := range events {
 			for _, hook := range hooks {
 				ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -103,6 +112,17 @@ func (d *Dispatcher) After(events []Event) {
 			}
 		}
 	}()
+}
+
+// Close waits for observers that may still mutate state or submit storage jobs.
+func (d *Dispatcher) Close() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.closing = true
+	d.mu.Unlock()
+	d.pending.Wait()
 }
 
 func (d *Dispatcher) report(err error) {

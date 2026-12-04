@@ -6,9 +6,11 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +28,11 @@ func openSQLiteDatabase(path string, busyTimeout time.Duration) (*sql.DB, error)
 	if err := ensureSQLiteParent(path); err != nil {
 		return nil, err
 	}
-	database, err := sql.Open("sqlite", filepath.Clean(path))
+	uri, err := sqliteConnectionURI(path, busyTimeout, false)
+	if err != nil {
+		return nil, err
+	}
+	database, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return nil, fmt.Errorf("open SQLite database: %w", err)
 	}
@@ -53,6 +59,54 @@ func openSQLiteDatabase(path string, busyTimeout time.Duration) (*sql.DB, error)
 		return nil, fmt.Errorf("ping SQLite database: %w", err)
 	}
 	return database, nil
+}
+
+// DSN pragmas are applied by modernc to EVERY new physical connection, including
+// replacements. Executing a PRAGMA once on sql.DB only configures one connection.
+func sqliteConnectionURI(name string, busyTimeout time.Duration, readOnly bool) (string, error) {
+	absolute, err := filepath.Abs(name)
+	if err != nil {
+		return "", err
+	}
+	name = filepath.ToSlash(absolute)
+	if runtime.GOOS == "windows" && !strings.HasPrefix(name, "/") {
+		name = "/" + name
+	}
+	if busyTimeout <= 0 {
+		busyTimeout = 5 * time.Second
+	}
+	params := url.Values{}
+	params.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
+	params.Add("_pragma", "foreign_keys(1)")
+	if readOnly {
+		params.Set("mode", "ro")
+		params.Add("_pragma", "query_only(1)")
+	} else {
+		params.Set("mode", "rwc")
+		params.Add("_pragma", "synchronous(NORMAL)")
+	}
+	return (&url.URL{Scheme: "file", Path: name, RawQuery: params.Encode()}).String(), nil
+}
+
+func openSQLiteReaders(path string, busyTimeout time.Duration, connections int) (*sql.DB, error) {
+	uri, err := sqliteConnectionURI(path, busyTimeout, true)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return nil, err
+	}
+	if connections <= 0 {
+		connections = 4
+	}
+	db.SetMaxOpenConns(connections)
+	db.SetMaxIdleConns(connections)
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open SQLite read pool: %w", err)
+	}
+	return db, nil
 }
 
 func ensureSQLiteParent(path string) error {
@@ -161,6 +215,7 @@ func parseMigrationName(filename string) (int, string, error) {
 
 type SQLiteSnapshotStore struct {
 	database *sql.DB
+	writer   *Writer
 }
 
 func NewSQLiteSnapshotStore(database *sql.DB) *SQLiteSnapshotStore {
@@ -175,7 +230,16 @@ func (s *SQLiteSnapshotStore) Save(name string, data []byte) error {
 	if name == "" {
 		return fmt.Errorf("snapshot name is empty")
 	}
-	tx, err := s.database.Begin()
+	if s.writer != nil {
+		return s.writer.Write(context.Background(), int64(len(data)), func(_ context.Context, db *sql.DB) error {
+			return saveSQLiteSnapshot(db, name, data)
+		})
+	}
+	return saveSQLiteSnapshot(s.database, name, data)
+}
+
+func saveSQLiteSnapshot(database *sql.DB, name string, data []byte) error {
+	tx, err := database.Begin()
 	if err != nil {
 		return fmt.Errorf("begin SQLite snapshot save %s: %w", name, err)
 	}
@@ -281,6 +345,17 @@ func (s *SQLiteSnapshotStore) Load(name string) ([]byte, error) {
 	if name == "" {
 		return nil, fmt.Errorf("snapshot name is empty")
 	}
+	if s.writer != nil && name == "memory/conversation_history.json" {
+		// Loading this snapshot may repair derived tables. Read and repair in
+		// one writer job so an older load cannot overwrite a newer saved view.
+		var data []byte
+		err := s.writer.Write(context.Background(), 0, func(_ context.Context, db *sql.DB) error {
+			var err error
+			data, err = NewSQLiteSnapshotStore(db).Load(name)
+			return err
+		})
+		return data, err
+	}
 	var data []byte
 	var backup []byte
 	err := s.database.QueryRow("SELECT data, backup FROM snapshots WHERE name = ?", name).Scan(&data, &backup)
@@ -291,18 +366,25 @@ func (s *SQLiteSnapshotStore) Load(name string) ([]byte, error) {
 		return nil, fmt.Errorf("load SQLite snapshot %s: %w", name, err)
 	}
 	if snapshotDataValid(name, data) {
-		if err := syncSQLiteReadModelsNow(s.database, name, data); err != nil {
+		if err := s.syncReadModels(name, data); err != nil {
 			return nil, err
 		}
 		return data, nil
 	}
 	if len(backup) > 0 && snapshotDataValid(name, backup) {
-		if err := syncSQLiteReadModelsNow(s.database, name, backup); err != nil {
+		if err := s.syncReadModels(name, backup); err != nil {
 			return nil, err
 		}
 		return backup, nil
 	}
 	return nil, fmt.Errorf("SQLite snapshot %s and its backup contain invalid JSON", name)
+}
+
+func (s *SQLiteSnapshotStore) syncReadModels(name string, data []byte) error {
+	if name != "memory/conversation_history.json" {
+		return nil
+	}
+	return syncSQLiteReadModelsNow(s.database, name, data)
 }
 
 func syncSQLiteReadModelsNow(database *sql.DB, name string, data []byte) error {

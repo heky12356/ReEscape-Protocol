@@ -153,7 +153,7 @@ func loadImageAssetCatalog() (imageAssetCatalog, error) {
 	}
 
 	data, err := os.ReadFile(filepath.Clean(path))
-	if os.IsNotExist(err) && assetDatabase.Load() != nil {
+	if os.IsNotExist(err) && assetPersistence.Load() != nil {
 		data = []byte(`{"assets":[]}`)
 		err = nil
 	}
@@ -169,8 +169,8 @@ func loadImageAssetCatalog() (imageAssetCatalog, error) {
 	for i := range catalog.Assets {
 		catalog.Assets[i] = normalizeImageAsset(catalog.Assets[i])
 	}
-	if db := assetDatabase.Load(); db != nil {
-		stored, err := databaseAssets(db)
+	if p := assetPersistence.Load(); p != nil {
+		stored, err := databaseAssets(p.Database())
 		if err != nil {
 			return imageAssetCatalog{}, err
 		}

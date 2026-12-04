@@ -28,6 +28,9 @@ type PersistenceOptions struct {
 	SQLitePath      string
 	SQLiteBackupDir string
 	BusyTimeout     time.Duration
+	ReadConnections int
+	WriteQueueSize  int
+	WriteQueueBytes int64
 }
 
 type PersistenceStatus struct {
@@ -44,6 +47,8 @@ type Persistence struct {
 	Snapshots SnapshotStore
 	status    PersistenceStatus
 	database  *sql.DB
+	writeDB   *sql.DB
+	writer    *Writer
 
 	closeOnce sync.Once
 	closeErr  error
@@ -101,10 +106,16 @@ func OpenPersistence(options PersistenceOptions) (*Persistence, error) {
 			_ = database.Close()
 			return nil, fmt.Errorf("create SQLite backup directory: %w", err)
 		}
+		readers, err := openSQLiteReaders(sqlitePath, options.BusyTimeout, options.ReadConnections)
+		if err != nil {
+			database.Close()
+			return nil, err
+		}
+		writer := newWriter(database, options.WriteQueueSize, options.WriteQueueBytes)
 		owned = true
 		return &Persistence{
 			lease:     lease,
-			Snapshots: NewSQLiteSnapshotStore(database),
+			Snapshots: &SQLiteSnapshotStore{database: readers, writer: writer},
 			status: PersistenceStatus{
 				Backend:         BackendSQLite,
 				DataDir:         dataDir,
@@ -112,7 +123,9 @@ func OpenPersistence(options PersistenceOptions) (*Persistence, error) {
 				BackupDirectory: backupDir,
 				Ready:           true,
 			},
-			database: database,
+			database: readers,
+			writeDB:  database,
+			writer:   writer,
 		}, nil
 	}
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
@@ -148,8 +161,12 @@ func (p *Persistence) Close() error {
 	}
 	p.closeOnce.Do(func() {
 		p.closed.Store(true)
+		p.closeErr = p.writer.Close()
 		if p.database != nil {
-			p.closeErr = p.database.Close()
+			p.closeErr = errors.Join(p.closeErr, p.database.Close())
+		}
+		if p.writeDB != nil {
+			p.closeErr = errors.Join(p.closeErr, p.writeDB.Close())
 		}
 		if err := p.lease.Close(); err != nil {
 			p.closeErr = errors.Join(p.closeErr, err)
@@ -165,6 +182,7 @@ type ReadModelCapability struct {
 }
 
 type PersistenceInfo struct {
+	WriteQueue                   *WriteQueueStatus     `json:"writeQueue,omitempty"`
 	RestoreMode                  string                `json:"restoreMode"`
 	Backend                      BackendKind           `json:"backend"`
 	Ready                        bool                  `json:"ready"`
@@ -182,6 +200,10 @@ func (p *Persistence) Info(ctx context.Context) (PersistenceInfo, error) {
 	info := PersistenceInfo{Backend: status.Backend, Ready: status.Ready, DefaultLimit: DefaultQueryLimit,
 		MaxLimit: MaxQueryLimit, ReadModels: []ReadModelCapability{}, Capabilities: []string{}, StorageChangesRequireRestart: true}
 	info.RestoreMode = "offline"
+	if p != nil && p.writer != nil {
+		queue := p.writer.Status()
+		info.WriteQueue = &queue
+	}
 	if !status.Ready {
 		return info, nil
 	}
@@ -226,6 +248,8 @@ func (p *Persistence) Info(ctx context.Context) (PersistenceInfo, error) {
 	return info, tx.Commit()
 }
 
+// Database returns the read-only connection pool. All runtime mutations must
+// use Write/ExecWrite; accidental writes through this handle fail in SQLite.
 func (p *Persistence) Database() *sql.DB {
 	if p == nil {
 		return nil

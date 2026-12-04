@@ -31,7 +31,7 @@ func RunConnectionSupervisor(ctx context.Context, components *Components) {
 		}
 		connectionConfig := config.GetConfig()
 		host := connectionConfig.Hostadd + ":" + connectionConfig.WsPort
-		conn, err := connect.Init(host)
+		conn, err := connect.InitContext(ctx, host)
 		if err != nil {
 			utils.Error("OneBot 连接失败(attempt=%d): %v", attempt+1, err)
 			waitContext(ctx, backoff)
@@ -43,7 +43,7 @@ func RunConnectionSupervisor(ctx context.Context, components *Components) {
 		metricsConnected(true)
 
 		sessionCtx, cancel := context.WithCancel(ctx)
-		receiverDone := StartWorkers(sessionCtx, conn, components)
+		receiverDone, workersDone := StartWorkers(sessionCtx, conn, components)
 		var receiveErr error
 		select {
 		case receiveErr = <-receiverDone:
@@ -54,6 +54,7 @@ func RunConnectionSupervisor(ctx context.Context, components *Components) {
 		}
 		cancel()
 		_ = connect.Close(conn)
+		<-workersDone
 		metricsConnected(false)
 		if ctx.Err() != nil {
 			return

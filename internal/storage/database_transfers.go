@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -81,7 +82,7 @@ func (m *TransferManager) persistJobLocked(job *TransferJob) error {
 	_ = json.Unmarshal(data, &fields)
 	fields["storedArtifact"] = job.Artifact
 	data, _ = json.Marshal(fields)
-	_, err = m.persistence.database.Exec(`INSERT INTO transfer_jobs(id,updated_at,payload_json) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,payload_json=excluded.payload_json`, job.ID, time.Now().UTC().Format(time.RFC3339Nano), string(data))
+	_, err = m.persistence.ExecWrite(context.Background(), `INSERT INTO transfer_jobs(id,updated_at,payload_json) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,payload_json=excluded.payload_json`, job.ID, time.Now().UTC().Format(time.RFC3339Nano), string(data))
 	return err
 }
 
@@ -104,7 +105,7 @@ func (m *TransferManager) storeUpload(id, path string) error {
 		return err
 	}
 	name := "transfer:" + id
-	if _, err = m.persistence.database.Exec("INSERT INTO binary_outputs(name,kind,metadata_json,content) VALUES(?,'import_archive','{}',?)", name, data); err != nil {
+	if _, err = m.persistence.ExecWrite(context.Background(), "INSERT INTO binary_outputs(name,kind,metadata_json,content) VALUES(?,'import_archive','{}',?)", name, data); err != nil {
 		return err
 	}
 	if err = os.Remove(path); err != nil {

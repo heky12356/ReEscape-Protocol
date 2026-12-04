@@ -14,11 +14,12 @@ import (
 // SQLiteStore persists events as queryable rows while retaining the complete
 // event payload for forward-compatible fields.
 type SQLiteStore struct {
-	database *sql.DB
+	database    *sql.DB
+	persistence *storage.Persistence
 }
 
-func NewSQLiteEventStore(database *sql.DB) *SQLiteStore {
-	return &SQLiteStore{database: database}
+func NewSQLiteEventStore(p *storage.Persistence) *SQLiteStore {
+	return &SQLiteStore{database: p.Database(), persistence: p}
 }
 
 func (s *SQLiteStore) Append(ctx context.Context, events ...Event) error {
@@ -32,11 +33,12 @@ func (s *SQLiteStore) Append(ctx context.Context, events ...Event) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	tx, err := s.database.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin SQLite event append: %w", err)
+	type storedEvent struct {
+		event   Event
+		payload []byte
 	}
-	defer func() { _ = tx.Rollback() }()
+	frozen := make([]storedEvent, 0, len(prepared))
+	var size int64
 	for _, event := range prepared {
 		event.Cursor = 0
 		event.CreatedAt = event.CreatedAt.UTC()
@@ -44,49 +46,62 @@ func (s *SQLiteStore) Append(ctx context.Context, events ...Event) error {
 		if err != nil {
 			return fmt.Errorf("marshal event %s: %w", event.ID, err)
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO events(
+		size += int64(len(payload))
+		event.Data = nil // only frozen JSON and scalar indexing fields enter the queue
+		frozen = append(frozen, storedEvent{event: event, payload: payload})
+	}
+	return s.persistence.WriteSized(ctx, size, func(ctx context.Context, database *sql.DB) error {
+		tx, err := database.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin SQLite event append: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		for _, item := range frozen {
+			event, payload := item.event, item.payload
+			result, err := tx.ExecContext(ctx, `INSERT INTO events(
             id, type, created_at, user_id, session_id, turn_id, intent_id, delivery_id, payload_json
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
-			event.ID, event.Type, event.CreatedAt.UTC().Format(time.RFC3339Nano), event.UserID,
-			event.SessionID, event.TurnID, event.IntentID, event.DeliveryID, string(payload))
-		if err != nil {
-			return fmt.Errorf("append SQLite event %s: %w", event.ID, err)
-		}
-		inserted, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if inserted == 0 {
-			var stored []byte
-			if err := tx.QueryRowContext(ctx, "SELECT payload_json FROM events WHERE id = ?", event.ID).Scan(&stored); err != nil {
-				return err
+				event.ID, event.Type, event.CreatedAt.UTC().Format(time.RFC3339Nano), event.UserID,
+				event.SessionID, event.TurnID, event.IntentID, event.DeliveryID, string(payload))
+			if err != nil {
+				return fmt.Errorf("append SQLite event %s: %w", event.ID, err)
 			}
-			existing, err := decodeSQLiteEvent(stored)
+			inserted, err := result.RowsAffected()
 			if err != nil {
 				return err
 			}
-			existing.Cursor, existing.CreatedAt = 0, existing.CreatedAt.UTC()
-			canonical, err := json.Marshal(existing)
+			if inserted == 0 {
+				var stored []byte
+				if err := tx.QueryRowContext(ctx, "SELECT payload_json FROM events WHERE id = ?", event.ID).Scan(&stored); err != nil {
+					return err
+				}
+				existing, err := decodeSQLiteEvent(stored)
+				if err != nil {
+					return err
+				}
+				existing.Cursor, existing.CreatedAt = 0, existing.CreatedAt.UTC()
+				canonical, err := json.Marshal(existing)
+				if err != nil {
+					return err
+				}
+				if !bytes.Equal(canonical, payload) {
+					return fmt.Errorf("conflicting event id %s", event.ID)
+				}
+				continue
+			}
+			cursor, err := result.LastInsertId()
 			if err != nil {
 				return err
 			}
-			if !bytes.Equal(canonical, payload) {
-				return fmt.Errorf("conflicting event id %s", event.ID)
+			if err := storage.ProjectDeliveryEvent(ctx, tx, cursor, payload); err != nil {
+				return err
 			}
-			continue
 		}
-		cursor, err := result.LastInsertId()
-		if err != nil {
-			return err
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit SQLite events: %w", err)
 		}
-		if err := storage.ProjectDeliveryEvent(ctx, tx, cursor, payload); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit SQLite events: %w", err)
-	}
-	return nil
+		return nil
+	})
 }
 
 func (s *SQLiteStore) List(ctx context.Context, limit int) ([]Event, error) {

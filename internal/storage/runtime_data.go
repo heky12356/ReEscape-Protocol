@@ -31,7 +31,7 @@ func (p *Persistence) AppendGroupEvent(ctx context.Context, key string, event Gr
 	if err != nil {
 		return event, false, err
 	}
-	result, err := p.database.ExecContext(ctx, `INSERT INTO group_messages(group_id,message_key,message_id,user_id,role,created_at,payload_json) VALUES(?,?,?,?,?,?,?) ON CONFLICT(group_id,message_key) DO NOTHING`, event.GroupID, key, event.MessageID, event.UserID, event.Role, event.At.UTC().Format(time.RFC3339Nano), string(data))
+	result, err := p.ExecWrite(ctx, `INSERT INTO group_messages(group_id,message_key,message_id,user_id,role,created_at,payload_json) VALUES(?,?,?,?,?,?,?) ON CONFLICT(group_id,message_key) DO NOTHING`, event.GroupID, key, event.MessageID, event.UserID, event.Role, event.At.UTC().Format(time.RFC3339Nano), string(data))
 	if err != nil {
 		return event, false, err
 	}
@@ -90,20 +90,20 @@ func (p *Persistence) GroupProgress(ctx context.Context, id int64) (GroupProgres
 	return result, err
 }
 func (p *Persistence) SaveGroupProgress(ctx context.Context, id int64, v GroupProgress) error {
-	_, err := p.database.ExecContext(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,?,?,?,?,?) ON CONFLICT(group_id) DO UPDATE SET learned_through=excluded.learned_through,decided_through=excluded.decided_through,last_learned=excluded.last_learned,last_decided=excluded.last_decided,last_replied=excluded.last_replied`, id, v.LearnedThrough, v.DecidedThrough, formatOptionalTime(v.LastLearned), formatOptionalTime(v.LastDecided), formatOptionalTime(v.LastReplied))
+	_, err := p.ExecWrite(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,?,?,?,?,?) ON CONFLICT(group_id) DO UPDATE SET learned_through=excluded.learned_through,decided_through=excluded.decided_through,last_learned=excluded.last_learned,last_decided=excluded.last_decided,last_replied=excluded.last_replied`, id, v.LearnedThrough, v.DecidedThrough, formatOptionalTime(v.LastLearned), formatOptionalTime(v.LastDecided), formatOptionalTime(v.LastReplied))
 	return err
 }
 
 // SaveGroupDecisionProgress updates only the participation cursor. Learning
 // runs in an independent worker and must not be overwritten by a stale snapshot.
 func (p *Persistence) SaveGroupDecisionProgress(ctx context.Context, id int64, v GroupProgress) error {
-	_, err := p.database.ExecContext(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,0,?, '',?,?) ON CONFLICT(group_id) DO UPDATE SET decided_through=excluded.decided_through,last_decided=excluded.last_decided,last_replied=excluded.last_replied`, id, v.DecidedThrough, formatOptionalTime(v.LastDecided), formatOptionalTime(v.LastReplied))
+	_, err := p.ExecWrite(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,0,?, '',?,?) ON CONFLICT(group_id) DO UPDATE SET decided_through=excluded.decided_through,last_decided=excluded.last_decided,last_replied=excluded.last_replied`, id, v.DecidedThrough, formatOptionalTime(v.LastDecided), formatOptionalTime(v.LastReplied))
 	return err
 }
 
 // SaveGroupLearningProgress updates only the expression-learning cursor.
 func (p *Persistence) SaveGroupLearningProgress(ctx context.Context, id int64, v GroupProgress) error {
-	_, err := p.database.ExecContext(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,?,0,?,'','') ON CONFLICT(group_id) DO UPDATE SET learned_through=excluded.learned_through,last_learned=excluded.last_learned`, id, v.LearnedThrough, formatOptionalTime(v.LastLearned))
+	_, err := p.ExecWrite(ctx, `INSERT INTO group_progress(group_id,learned_through,decided_through,last_learned,last_decided,last_replied) VALUES(?,?,0,?,'','') ON CONFLICT(group_id) DO UPDATE SET learned_through=excluded.learned_through,last_learned=excluded.last_learned`, id, v.LearnedThrough, formatOptionalTime(v.LastLearned))
 	return err
 }
 func formatOptionalTime(t time.Time) string {

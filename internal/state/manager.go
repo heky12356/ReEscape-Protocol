@@ -122,6 +122,7 @@ type legacyConversationStorage struct {
 
 // StateManager 状态管理器
 type StateManager struct {
+	flushMu          sync.Mutex
 	mu               sync.RWMutex
 	sessions         map[string]*Session
 	openLoops        map[string]openloop.OpenLoop
@@ -940,19 +941,19 @@ func (sm *StateManager) ConfigurePersistence(store storage.SnapshotStore, dirty 
 }
 
 func (sm *StateManager) Flush() error {
+	sm.flushMu.Lock()
+	defer sm.flushMu.Unlock()
 	sm.mu.RLock()
 	store := sm.store
 	snapshot := sm.snapshotLocked()
+	openLoops := cloneOpenLoops(sm.openLoops)
+	intents := cloneIntents(sm.intents)
 	sm.mu.RUnlock()
 
 	if store == nil {
 		return nil
 	}
 
-	sm.mu.RLock()
-	openLoops := cloneOpenLoops(sm.openLoops)
-	intents := cloneIntents(sm.intents)
-	sm.mu.RUnlock()
 	data, err := json.MarshalIndent(SessionStorage{Sessions: snapshot, OpenLoops: openLoops, Intents: intents}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal sessions failed: %w", err)

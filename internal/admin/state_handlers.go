@@ -112,7 +112,7 @@ func (s *server) handleRebuildDeliveries(c *gin.Context) {
 	if s.stateQueryStore(c) == nil {
 		return
 	}
-	if err := storage.RebuildDeliveryReadModels(c.Request.Context(), s.persistence.Database()); err != nil {
+	if err := storage.RebuildDeliveryReadModels(c.Request.Context(), s.persistence); err != nil {
 		stateQueryError(c, err)
 		return
 	}

@@ -36,6 +36,7 @@ type Interaction struct {
 
 // MemoryManager 记忆管理器
 type MemoryManager struct {
+	flushMu  sync.Mutex
 	memories map[int64]*EmotionalMemory
 	mu       sync.RWMutex
 	store    storage.SnapshotStore
@@ -240,6 +241,8 @@ func (mm *MemoryManager) ConfigurePersistence(store storage.SnapshotStore, dirty
 }
 
 func (mm *MemoryManager) Flush() error {
+	mm.flushMu.Lock()
+	defer mm.flushMu.Unlock()
 	mm.mu.RLock()
 	store := mm.store
 	snapshot := mm.snapshotLocked()

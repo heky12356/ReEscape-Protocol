@@ -20,6 +20,10 @@ func SetConnected(value bool) { connected.Store(value) }
 func IsConnected() bool { return connected.Load() }
 
 func Init(host string) (*websocket.Conn, error) {
+	return InitContext(context.Background(), host)
+}
+
+func InitContext(ctx context.Context, host string) (*websocket.Conn, error) {
 	cfg := config.GetConfig()
 	timeout := time.Duration(cfg.OneBotDialTimeoutMs) * time.Millisecond
 	if timeout <= 0 {
@@ -41,7 +45,7 @@ func Init(host string) (*websocket.Conn, error) {
 	// 建立 WebSocket 连接
 	dialer := *websocket.DefaultDialer
 	dialer.HandshakeTimeout = timeout
-	c, _, err := dialer.Dial(u.String(), header)
+	c, _, err := dialer.DialContext(ctx, u.String(), header)
 	if err != nil {
 		utils.Error("连接失败: %v", err)
 		return nil, err

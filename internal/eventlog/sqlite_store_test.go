@@ -17,7 +17,7 @@ func TestSQLiteStoreAppendsAndReplaysByCursor(t *testing.T) {
 	}
 	defer persistence.Close()
 
-	store := NewSQLiteEventStore(persistence.Database())
+	store := NewSQLiteEventStore(persistence)
 	if err := store.Append(context.Background(), Event{Type: "first"}, Event{Type: "second", UserID: 42}); err != nil {
 		t.Fatalf("append events: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestSQLiteStoreProjectsDeliveryRows(t *testing.T) {
 		t.Fatalf("open persistence: %v", err)
 	}
 	defer persistence.Close()
-	store := NewSQLiteEventStore(persistence.Database())
+	store := NewSQLiteEventStore(persistence)
 	if err := store.Append(context.Background(), Event{Type: "delivery_sent", DeliveryID: "delivery-1", IntentID: "intent-1", UserID: 42}); err != nil {
 		t.Fatalf("append delivery event: %v", err)
 	}

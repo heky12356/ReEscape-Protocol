@@ -82,19 +82,21 @@ func ProjectDeliveryEvent(ctx context.Context, tx *sql.Tx, cursor int64, payload
 
 // RebuildDeliveryReadModels rebuilds derived rows atomically without modifying
 // events, invoking hooks, calling providers, or sending messages.
-func RebuildDeliveryReadModels(ctx context.Context, database *sql.DB) error {
-	if database == nil {
+func RebuildDeliveryReadModels(ctx context.Context, p *Persistence) error {
+	if p == nil || p.Database() == nil {
 		return fmt.Errorf("SQLite database is not configured")
 	}
-	tx, err := database.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := rebuildDeliveryReadModelsTx(ctx, tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return p.Write(ctx, func(ctx context.Context, database *sql.DB) error {
+		tx, err := database.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := rebuildDeliveryReadModelsTx(ctx, tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 func rebuildDeliveryReadModelsTx(ctx context.Context, tx *sql.Tx) error {

@@ -17,7 +17,7 @@ func TestRuntimeDeliveryEventsPreserveAggregateProjection(t *testing.T) {
 	}
 	defer persistence.Close()
 	ctx := context.Background()
-	store := eventlog.NewSQLiteEventStore(persistence.Database())
+	store := eventlog.NewSQLiteEventStore(persistence)
 	at := time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)
 	for _, outcome := range []string{service.DeliveryResultDelivered, service.DeliveryResultPartial, service.DeliveryResultFailed, service.DeliveryResultCancelled} {
 		t.Run(outcome, func(t *testing.T) {

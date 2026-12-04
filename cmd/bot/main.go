@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"project-yume/internal/app"
 	"project-yume/internal/config"
@@ -14,6 +14,13 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		utils.Error("应用退出失败: %v", err)
+		os.Exit(1)
+	}
+}
+
+func run() (returnErr error) {
 	cfg := config.GetConfig()
 
 	if err := utils.ConfigureDefaultLogger(
@@ -34,22 +41,20 @@ func main() {
 
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(interrupt)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	components, err := app.Bootstrap(ctx)
 	if err != nil {
-		utils.Error("应用启动失败: %v", err)
-		os.Exit(1)
+		return fmt.Errorf("应用启动失败: %w", err)
 	}
 	defer func() {
-		if err := components.Stop(); err != nil {
-			utils.Error("最终状态刷盘失败: %v", err)
-		}
+		returnErr = errors.Join(returnErr, components.Stop())
 	}()
 
-	go app.RunConnectionSupervisor(ctx, components)
+	components.StartConnectionSupervisor()
 
 	utils.Info("所有服务已启动，机器人开始工作...")
 
@@ -59,10 +64,6 @@ func main() {
 	case <-interrupt:
 		utils.Info("接收到中断信号，正在关闭...")
 		cancel()
-		shutdown := time.Duration(cfg.ShutdownTimeoutMs) * time.Millisecond
-		if shutdown <= 0 {
-			shutdown = 10 * time.Second
-		}
-		time.Sleep(shutdown)
 	}
+	return nil
 }

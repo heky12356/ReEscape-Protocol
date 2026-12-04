@@ -55,7 +55,7 @@ func ParseGroupChatConfig(raw string) (GroupChatConfig, error) {
 }
 
 func ValidateGroupChatConfig(c GroupChatConfig) error {
-	if c.LearnBatchSize < 2 || c.LearnBatchSize > 100 || c.LearnIntervalSeconds < 5 || c.LearnIntervalSeconds > 86400 || c.DecisionIntervalSeconds < 2 || c.DecisionIntervalSeconds > 3600 || c.CooldownSeconds < 0 || c.CooldownSeconds > 86400 || c.ThreadFollowupWindowSeconds < 0 || c.ThreadFollowupWindowSeconds > 3600 || c.MaxRepliesPerHour < 1 || c.MaxRepliesPerHour > 120 {
+	if c.LearnBatchSize < 2 || c.LearnBatchSize > 100 || c.LearnIntervalSeconds < 5 || c.LearnIntervalSeconds > 86400 || c.DecisionIntervalSeconds < 2 || c.DecisionIntervalSeconds > 3600 || c.CooldownSeconds < 0 || c.CooldownSeconds > 86400 || c.ThreadFollowupWindowSeconds < 0 || c.ThreadFollowupWindowSeconds > 3600 || c.MaxRepliesPerHour < 0 {
 		return fmt.Errorf("group learning/participation limits are invalid")
 	}
 	if c.PersonalityMode != "off" && c.PersonalityMode != "suggest" && c.PersonalityMode != "auto" {

@@ -142,6 +142,15 @@ func TestParticipationToolAcceptsActionAndShortReplyHint(t *testing.T) {
 	}
 }
 
+func TestAutonomousReplyLimitCanBeDisabled(t *testing.T) {
+	if autonomousReplyLimitReached(0, 100000) {
+		t.Fatal("zero must disable the autonomous reply limit")
+	}
+	if !autonomousReplyLimitReached(121, 121) {
+		t.Fatal("a configured positive limit must still apply")
+	}
+}
+
 func TestOneBotSegmentIDsAcceptNumbersAndSignedMessageReferences(t *testing.T) {
 	for raw, want := range map[string]string{`123`: "123", `"123"`: "123", `-456`: "-456", `"all"`: "all", `true`: ""} {
 		if got := decodeIncomingSegmentValue(json.RawMessage(raw)); got != want {

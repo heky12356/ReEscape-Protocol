@@ -15,6 +15,8 @@ import (
 
 type contextBudget struct{ trigger, hard, summary int }
 
+const maxCompactionRetryTokens = 8192
+
 func requestContextBudget() contextBudget {
 	cfg := config.GetConfig()
 	window, ratio, summary := cfg.ContextWindowTokens, cfg.ContextCompactRatio, cfg.ContextSummaryTokens
@@ -181,19 +183,43 @@ func summarySourceText(msg openai.ChatCompletionMessage) string {
 }
 
 func (r *Runtime) summarizeOnce(ctx context.Context, previous string, source []openai.ChatCompletionMessage, maxTokens int) (string, error) {
-	result, err := r.orchestrator.Complete(ctx, llm.TaskMemory, openai.ChatCompletionRequest{Messages: summaryMessages(previous, source), MaxTokens: maxTokens, Temperature: 0.2, N: 1})
-	if err != nil {
-		return "", fmt.Errorf("context compaction failed: %w", err)
+	messages := summaryMessages(previous, source)
+	for {
+		result, err := r.orchestrator.Complete(ctx, llm.TaskMemory, openai.ChatCompletionRequest{Messages: messages, MaxTokens: maxTokens, Temperature: 0.2, N: 1})
+		if err != nil {
+			return "", fmt.Errorf("context compaction failed: %w", err)
+		}
+		if len(result.Response.Choices) == 0 {
+			return "", fmt.Errorf("context compaction returned no summary")
+		}
+		choice := result.Response.Choices[0]
+		summary := strings.TrimSpace(utils.CleanThinkTag(choice.Message.Content))
+		if choice.FinishReason == openai.FinishReasonLength {
+			next := nextCompactionTokenBudget(messages, maxTokens)
+			if next > maxTokens {
+				maxTokens = next
+				continue
+			}
+		}
+		if summary == "" || len(choice.Message.ToolCalls) > 0 || choice.FinishReason == openai.FinishReasonLength {
+			return "", fmt.Errorf("context compaction returned empty, truncated or invalid summary")
+		}
+		return summary, nil
 	}
-	if len(result.Response.Choices) == 0 {
-		return "", fmt.Errorf("context compaction returned no summary")
+}
+
+func nextCompactionTokenBudget(messages []openai.ChatCompletionMessage, current int) int {
+	target := maxCompactionRetryTokens
+	if current > target/2 {
+		target = min(maxCompactionRetryTokens, current*2)
 	}
-	choice := result.Response.Choices[0]
-	summary := strings.TrimSpace(utils.CleanThinkTag(choice.Message.Content))
-	if summary == "" || len(choice.Message.ToolCalls) > 0 || choice.FinishReason == openai.FinishReasonLength {
-		return "", fmt.Errorf("context compaction returned empty, truncated or invalid summary")
+	budget := requestContextBudget()
+	inputTokens := llm.EstimateRequestTokens(messages, nil)
+	available := budget.hard + config.GetConfig().AiMaxTokens - inputTokens
+	if available <= current {
+		return current
 	}
-	return summary, nil
+	return min(target, available)
 }
 
 // ReAct tool batches are ephemeral and must not enter the durable transcript

@@ -18,10 +18,11 @@ import (
 )
 
 type compactionProvider struct {
-	requests  []openai.ChatCompletionRequest
-	err       error
-	finish    openai.FinishReason
-	failAfter int
+	requests      []openai.ChatCompletionRequest
+	err           error
+	finish        openai.FinishReason
+	finishReasons []openai.FinishReason
+	failAfter     int
 }
 
 func (p *compactionProvider) Name() string { return "compaction-test" }
@@ -33,7 +34,11 @@ func (p *compactionProvider) Complete(_ context.Context, request openai.ChatComp
 	if p.err != nil {
 		return openai.ChatCompletionResponse{}, p.err
 	}
-	return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{Role: "assistant", Content: "保留事实：用户名字是小鱼。"}, FinishReason: p.finish}}}, nil
+	finish := p.finish
+	if index := len(p.requests) - 1; index < len(p.finishReasons) {
+		finish = p.finishReasons[index]
+	}
+	return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{Role: "assistant", Content: "保留事实：用户名字是小鱼。"}, FinishReason: finish}}}, nil
 }
 
 func setupCompactionTest(t *testing.T) (*Runtime, *compactionProvider) {
@@ -166,6 +171,31 @@ func TestFailedOrTruncatedCompactionDoesNotAdvanceCursor(t *testing.T) {
 				t.Fatal("failed compaction changed state")
 			}
 		})
+	}
+}
+
+func TestTruncatedCompactionRetriesWithLargerOutputBudget(t *testing.T) {
+	r, p := setupCompactionTest(t)
+	cfg := config.GetConfig()
+	sm := state.GetManager()
+	turn := NewTurnContext(TurnInput{SessionID: "retry-summary", UserID: 929293, Message: "继续聊"})
+	sm.EnsureSession("retry-summary", 929293, 0, 1)
+	base := estimateRequestTokens(r.buildMessages(turn), nil)
+	cfg.ContextWindowTokens = base + 4000
+	cfg.ContextCompactRatio = float64(base+700) / float64(cfg.ContextWindowTokens)
+	for i := 0; i < 5; i++ {
+		sm.RecordUserTurn("retry-summary", openai.ChatCompletionMessage{Role: "user", Content: strings.Repeat("a", 1500)}, time.Now())
+		sm.RecordAssistantTurn("retry-summary", strings.Repeat("b", 1500), time.Now(), false)
+	}
+	p.finishReasons = []openai.FinishReason{openai.FinishReasonLength, openai.FinishReasonStop}
+	if _, err := r.prepareMessages(context.Background(), turn, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.requests) < 2 {
+		t.Fatal("truncated summary was not retried")
+	}
+	if p.requests[1].MaxTokens <= p.requests[0].MaxTokens || p.requests[1].MaxTokens > maxCompactionRetryTokens {
+		t.Fatalf("retry budget = %d after %d", p.requests[1].MaxTokens, p.requests[0].MaxTokens)
 	}
 }
 

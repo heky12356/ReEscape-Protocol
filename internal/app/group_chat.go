@@ -666,7 +666,7 @@ func (g *GroupChatManager) decideReply(ctx context.Context, conn *websocket.Conn
 		if !threadFollowup && now.Sub(progress.LastReplied) < time.Duration(settings.CooldownSeconds)*time.Second {
 			return progress, nil
 		}
-		if countAutonomousGroupReplies(events, ownIDs, now) >= settings.MaxRepliesPerHour {
+		if autonomousReplyLimitReached(settings.MaxRepliesPerHour, countAutonomousGroupReplies(events, ownIDs, now)) {
 			return progress, nil
 		}
 		canChoose = true
@@ -731,6 +731,10 @@ func sameThreadFollowupEligible(id int64, events []storage.GroupEvent, target st
 		}
 	}
 	return false
+}
+
+func autonomousReplyLimitReached(maxRepliesPerHour, recentReplies int) bool {
+	return maxRepliesPerHour > 0 && recentReplies >= maxRepliesPerHour
 }
 
 func countAutonomousGroupReplies(events []storage.GroupEvent, ownIDs map[int64]bool, now time.Time) int {

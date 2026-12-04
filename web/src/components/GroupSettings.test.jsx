@@ -63,10 +63,16 @@ it('saves explicit groups and independently configured learning and participatio
       value: 'suggest'
     }
   });
+  fireEvent.change(screen.getByLabelText('每小时自主发言上限（0 为不限）'), {
+    target: {
+      value: '0'
+    }
+  });
   fireEvent.click(screen.getByText('保存群聊设置'));
   await waitFor(() => expect(adminApi.saveGroupConfig).toHaveBeenCalledWith(expect.objectContaining({
     autonomous: true,
     excludedUsers: [42, 43],
+    maxRepliesPerHour: 0,
     personalityMode: 'suggest',
     groups: [{
       id: 123456,

@@ -173,6 +173,15 @@ func isRetryableAIError(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
+	// Prefer HTTP status over numeric fragments in provider error bodies.
+	var apiError *openai.APIError
+	if errors.As(err, &apiError) && apiError.HTTPStatusCode > 0 {
+		return retryableAIStatus(apiError.HTTPStatusCode)
+	}
+	var requestError *openai.RequestError
+	if errors.As(err, &requestError) && requestError.HTTPStatusCode > 0 {
+		return retryableAIStatus(requestError.HTTPStatusCode)
+	}
 
 	if errors.Is(err, context.DeadlineExceeded) {
 		return true
@@ -206,6 +215,10 @@ func isRetryableAIError(err error) bool {
 	}
 
 	return false
+}
+
+func retryableAIStatus(status int) bool {
+	return status == 408 || status == 429 || (status >= 500 && status <= 599)
 }
 
 func createChatCompletionWithPolicy(ctx context.Context, request openai.ChatCompletionRequest, trace aiTraceMeta) (openai.ChatCompletionResponse, error) {
@@ -242,6 +255,7 @@ func createChatCompletionWithPolicy(ctx context.Context, request openai.ChatComp
 
 	var lastErr error
 	var resp openai.ChatCompletionResponse
+	actualAttempts := 0
 
 	for attempt := 1; attempt <= attempts; attempt++ {
 		utils.LogAIRaw(trace.Kind, "request", trace.RequestID, attempt, buildAIRawRequestPayload(request), nil)
@@ -271,6 +285,7 @@ func createChatCompletionWithPolicy(ctx context.Context, request openai.ChatComp
 			utils.LogAIRaw(trace.Kind, "error", trace.RequestID, attempt, nil, err)
 			return openai.ChatCompletionResponse{}, err
 		}
+		actualAttempts++
 		resp, lastErr = client.CreateChatCompletion(attemptCtx, request)
 		releaseConcurrency()
 		cancelAttempt()
@@ -295,7 +310,7 @@ func createChatCompletionWithPolicy(ctx context.Context, request openai.ChatComp
 		}
 	}
 
-	return openai.ChatCompletionResponse{}, fmt.Errorf("chat completion failed after %d attempts: %w", attempts, lastErr)
+	return openai.ChatCompletionResponse{}, fmt.Errorf("chat completion failed after %d attempts: %w", actualAttempts, lastErr)
 }
 
 func Chat(ctx context.Context, req openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {

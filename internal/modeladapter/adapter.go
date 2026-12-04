@@ -106,8 +106,8 @@ func Prepare(request openai.ChatCompletionRequest, options Options) (openai.Chat
 	return PrepareContext(context.Background(), request, options)
 }
 
-// PrepareContext also fetches local HTTP images using the caller's cancellation
-// context. Only the outgoing copy receives image data; history keeps its URLs.
+// PrepareContext fetches HTTP images and normalizes GIFs using the caller's
+// cancellation context. Only the outgoing copy changes; history keeps its URLs.
 func PrepareContext(ctx context.Context, request openai.ChatCompletionRequest, options Options) (openai.ChatCompletionRequest, error) {
 	if err := ValidateRules(options.Rules); err != nil {
 		return request, err
@@ -116,7 +116,7 @@ func PrepareContext(ctx context.Context, request openai.ChatCompletionRequest, o
 	imageOptions := options.Images.defaults()
 	imageCtx, cancelImages := context.WithTimeout(ctx, imageOptions.TotalTimeout)
 	defer cancelImages()
-	images := localImageLoader{cache: make(map[string]string), failures: make(map[string]error), options: imageOptions, parent: ctx}
+	images := localImageLoader{cache: make(map[string]preparedImage), failures: make(map[string]error), options: imageOptions, parent: ctx}
 	request.Messages = append([]openai.ChatCompletionMessage(nil), request.Messages...)
 	for i, message := range request.Messages {
 		if len(message.MultiContent) == 0 {
@@ -145,14 +145,17 @@ func PrepareContext(ctx context.Context, request openai.ChatCompletionRequest, o
 				}
 				image := *part.ImageURL
 				image.URL = strings.TrimSpace(image.URL)
-				var err error
-				image.URL, err = images.inline(imageCtx, image.URL)
+				prepared, err := images.inline(imageCtx, image.URL)
 				if err != nil {
 					if ctx.Err() != nil {
 						return request, ctx.Err()
 					}
 					parts = append(parts, unavailableImagePart())
 					continue
+				}
+				image.URL = prepared.URL
+				if prepared.SampledGIF {
+					parts = append(parts, openai.ChatMessagePart{Type: openai.ChatMessagePartTypeText, Text: "[以下图片为同一 GIF 的时间采样拼图，最多 5 帧；按序号和秒数排列，并非连续完整动画]"})
 				}
 				if image.Detail == "" {
 					image.Detail = openai.ImageURLDetail(strings.ToLower(strings.TrimSpace(options.ImageDetail)))

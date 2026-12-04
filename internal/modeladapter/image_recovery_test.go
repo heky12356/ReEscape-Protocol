@@ -72,11 +72,22 @@ func TestImageMappingAppliesToHistoryAndPreservesURLParts(t *testing.T) {
 	if string(before) != string(after) || downloads.Load() != 1 {
 		t.Fatal("history was changed or duplicate image downloaded")
 	}
-	// Existing external CDN links are neither rewritten nor fetched.
+	// External CDN URLs are downloaded without mapping them to the OneBot base.
 	cdn := imageRequest("deepseek-flash")
+	cdn.Messages[0].MultiContent[1].ImageURL.URL = "https://example.test/image.png"
+	previous := localImageClient
+	t.Cleanup(func() { localImageClient = previous })
+	var cdnDownloads int
+	localImageClient = &http.Client{Transport: imageRoundTripper(func(r *http.Request) (*http.Response, error) {
+		cdnDownloads++
+		if r.URL.String() != "https://example.test/image.png" {
+			t.Errorf("CDN URL was rewritten: %s", r.URL.Redacted())
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(data)), Request: r}, nil
+	})}
 	got, err := Prepare(cdn, Options{Images: ImageOptions{BaseURL: server.URL}})
-	if err != nil || got.Messages[0].MultiContent[1].ImageURL.URL != "https://example.test/image.png" || downloads.Load() != 1 {
-		t.Fatal("CDN image was rewritten")
+	if err != nil || !strings.HasPrefix(got.Messages[0].MultiContent[1].ImageURL.URL, "data:image/png;base64,") || downloads.Load() != 1 || cdnDownloads != 1 {
+		t.Fatal("CDN image was not downloaded independently")
 	}
 }
 

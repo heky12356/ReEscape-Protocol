@@ -3,8 +3,16 @@ package aifunction
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	openai "github.com/sashabaranov/go-openai"
+	"project-yume/internal/config"
 )
 
 func TestRetryableAIErrorClassification(t *testing.T) {
@@ -13,6 +21,62 @@ func TestRetryableAIErrorClassification(t *testing.T) {
 	}
 	if isRetryableAIError(context.Canceled) {
 		t.Fatal("context cancellation should not be retryable")
+	}
+	for _, status := range []int{400, 401, 403, 404, 422, 408, 429, 500, 503} {
+		want := status == 408 || status == 429 || status >= 500
+		for _, err := range []error{
+			&openai.APIError{HTTPStatusCode: status, Message: "image 500x500 timeout is not supported"},
+			&openai.RequestError{HTTPStatusCode: status, Err: errors.New("image 500x500 timeout is not supported")},
+		} {
+			if got := isRetryableAIError(fmt.Errorf("wrapped: %w", err)); got != want {
+				t.Errorf("HTTP %d retry=%t, want %t", status, got, want)
+			}
+		}
+	}
+}
+
+func TestCompletionFailureReportsActualAttempts(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		retries  int
+		statuses []int
+		want     int
+	}{
+		{"bad-request", 3, []int{400}, 1},
+		{"transient-then-bad-request", 3, []int{503, 400}, 2},
+		{"exhausted", 1, []int{503}, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				index := min(int(calls.Add(1))-1, len(test.statuses)-1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(test.statuses[index])
+				// Match the gateway's non-OpenAI error envelope and misleading digits.
+				fmt.Fprint(w, `{"code":20015,"message":"Animated GIF 500x500 images are not supported","data":null}`)
+			}))
+			defer server.Close()
+			cfg := config.GetConfig()
+			previous := *cfg
+			previousClient := getClient()
+			t.Cleanup(func() {
+				*cfg = previous
+				clientMu.Lock()
+				client = previousClient
+				clientMu.Unlock()
+				ResetRateLimiter()
+				ResetAIConcurrencyLimiter()
+			})
+			cfg.AiBaseUrl, cfg.AiKEY, cfg.AiRetryCount, cfg.AiTimeout = server.URL, "test", test.retries, 3
+			cfg.AiRateLimit, cfg.AiMaxConcurrency = 20, 1
+			ReloadClient()
+			ResetRateLimiter()
+			ResetAIConcurrencyLimiter()
+			_, err := createChatCompletionWithPolicy(context.Background(), openai.ChatCompletionRequest{Model: "test", Messages: []openai.ChatCompletionMessage{{Role: "user", Content: "test"}}}, aiTraceMeta{})
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("after %d attempts", test.want)) || int(calls.Load()) != test.want {
+				t.Fatalf("calls=%d err=%v, want %d", calls.Load(), err, test.want)
+			}
+		})
 	}
 }
 

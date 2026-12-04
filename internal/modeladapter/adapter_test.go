@@ -11,12 +11,14 @@ import (
 
 func boolValue(value bool) *bool { return &value }
 
+const testPNGDataURL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
 func imageRequest(model string) openai.ChatCompletionRequest {
 	return openai.ChatCompletionRequest{Model: model, Messages: []openai.ChatCompletionMessage{{
 		Role: openai.ChatMessageRoleUser,
 		MultiContent: []openai.ChatMessagePart{
 			{Type: openai.ChatMessagePartTypeText, Text: "看看图片"},
-			{Type: openai.ChatMessagePartTypeImageURL, ImageURL: &openai.ChatMessageImageURL{URL: "https://example.test/image.png"}},
+			{Type: openai.ChatMessagePartTypeImageURL, ImageURL: &openai.ChatMessageImageURL{URL: testPNGDataURL}},
 		},
 	}}}
 }
@@ -72,7 +74,7 @@ func TestPrepareSelectsImageCapabilitiesWithoutChangingHistory(t *testing.T) {
 					Type     string                       `json:"type"`
 					ImageURL struct{ URL, Detail string } `json:"image_url"`
 				}
-				if err := json.Unmarshal(wire.Messages[0].Content, &blocks); err != nil || len(blocks) != 2 || blocks[1].Type != "image_url" || blocks[1].ImageURL.URL != "https://example.test/image.png" || blocks[1].ImageURL.Detail != "low" {
+				if err := json.Unmarshal(wire.Messages[0].Content, &blocks); err != nil || len(blocks) != 2 || blocks[1].Type != "image_url" || blocks[1].ImageURL.URL != testPNGDataURL || blocks[1].ImageURL.Detail != "low" {
 					t.Fatalf("invalid image wire format: %s %v", encoded, err)
 				}
 			} else if strings.Contains(string(encoded), "image_url") || !strings.Contains(prepared.Messages[0].Content, "看看图片") || !strings.Contains(prepared.Messages[0].Content, "[图片") {
@@ -106,7 +108,7 @@ func TestModelOverridesPreferExactIDsThenBasenamesThenFirstPattern(t *testing.T)
 
 func TestPrepareAcceptsDataURLAndPreservesToolHistory(t *testing.T) {
 	request := imageRequest("deepseek-flash")
-	request.Messages[0].MultiContent[1].ImageURL.URL = "data:image/png;base64,aGVsbG8="
+	request.Messages[0].MultiContent[1].ImageURL.URL = testPNGDataURL
 	request.Messages = append(request.Messages,
 		openai.ChatCompletionMessage{Role: "assistant", ToolCalls: []openai.ToolCall{{ID: "lookup", Type: openai.ToolTypeFunction, Function: openai.FunctionCall{Name: "get_state", Arguments: `{}`}}}},
 		openai.ChatCompletionMessage{Role: "tool", ToolCallID: "lookup", Content: "done"},

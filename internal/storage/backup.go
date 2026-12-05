@@ -118,6 +118,9 @@ func ValidateSQLiteBackup(ctx context.Context, name string) (BackupReport, error
 	if versions >= 6 {
 		queries = append(queries, "SELECT group_id,through_sequence FROM group_reply_scans LIMIT 0", "SELECT id,group_id,user_id,status,target_json,last_at_ms,ready_at_ms,failures,error FROM group_reply_jobs LIMIT 0")
 	}
+	if versions >= 7 {
+		queries = append(queries, "SELECT turn_id,group_id,target_sequence,trigger,status,created_at,sent_at FROM group_turns LIMIT 0")
+	}
 	for _, query := range queries {
 		rows, err := db.QueryContext(ctx, query)
 		if err != nil {

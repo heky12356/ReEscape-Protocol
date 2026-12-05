@@ -115,6 +115,12 @@ func resolveTurnSkills(turn *TurnContext) []eventlog.Event {
 		turn.SetSkillResolution(nil, nil)
 		return nil
 	}
+	// Group generation resolves and loads reviewed skills through the runtime
+	// selector. Generic prompt construction must not activate arbitrary packages.
+	if turn.GroupID() > 0 {
+		turn.SetSkillResolution(nil, nil)
+		return nil
+	}
 	limit := cfg.SkillAutoHintLimit
 	if limit <= 0 {
 		limit = 3

@@ -11,6 +11,8 @@ import (
 )
 
 type GroupEvent struct {
+	TurnID    string              `json:"turn_id,omitempty"`
+	Trigger   string              `json:"trigger,omitempty"`
 	RawEvent  json.RawMessage     `json:"raw_event,omitempty"`
 	Sequence  int64               `json:"sequence"`
 	GroupID   int64               `json:"group_id"`

@@ -37,6 +37,9 @@ type controlledTurnProvider struct {
 
 func (p *controlledTurnProvider) Name() string { return "controlled-test-provider" }
 func (p *controlledTurnProvider) Complete(ctx context.Context, request openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+	if len(request.Messages) > 0 && strings.Contains(request.Messages[0].Content, "群聊发送前审查器") {
+		return openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{{Message: openai.ChatCompletionMessage{Role: "assistant", Content: `{"action":"KEEP","reason":"回答当前问题","issues":[],"skill_effects":[]}`}}}}, nil
+	}
 	call := &pendingTurnCompletion{ctx: ctx, request: request, reply: make(chan string, 1), returned: make(chan struct{})}
 	defer close(call.returned)
 	p.calls <- call

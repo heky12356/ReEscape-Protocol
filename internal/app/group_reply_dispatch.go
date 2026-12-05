@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -89,11 +88,7 @@ func (g *GroupChatManager) runQueuedReply(ctx context.Context, conn *websocket.C
 	if err != nil {
 		return false, err
 	}
-	attempted, err := g.reply(ctx, conn, job.GroupID, job.Target, events, history, true, participationOutcome{Participate: true, Action: "answer", MaxSegments: 3, ReplyTo: true}, &job)
-	if attempted {
-		err = errors.Join(err, g.persistence.RecordGroupReplyTime(context.WithoutCancel(ctx), job.GroupID, time.Now()))
-	}
-	return attempted, err
+	return g.reply(ctx, conn, job.GroupID, job.Target, events, history, true, participationOutcome{Participate: true, Action: "answer", MaxSegments: 3, ReplyTo: true}, &job)
 }
 
 func (g *GroupChatManager) lockGroupDelivery(ctx context.Context, id int64) (func(), error) {

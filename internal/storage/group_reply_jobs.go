@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -74,6 +75,36 @@ func (p *Persistence) QueueGroupReplies(ctx context.Context, id int64, events []
 				return err
 			}
 			at := e.At.UnixMilli()
+			// Repeated @/quote triggers for the same question share the in-flight
+			// job, even when they arrive outside the short message merge window.
+			if err == nil && at >= last && at-last <= 120000 && (status == "pending" || status == "running" || status == "sending") {
+				var previous GroupEvent
+				if decodeErr := json.Unmarshal([]byte(raw), &previous); decodeErr != nil {
+					return decodeErr
+				}
+				if strings.TrimSpace(previous.Text) == strings.TrimSpace(e.Text) && previous.ReplyTo == e.ReplyTo && len(previous.Parts) == len(e.Parts) {
+					previousParts, _ := json.Marshal(previous.Parts)
+					currentParts, _ := json.Marshal(e.Parts)
+					if string(previousParts) == string(currentParts) {
+						continue
+					}
+				}
+			}
+			// Repeated @/quote triggers for the same question share the in-flight
+			// job, even when they arrive outside the short message merge window.
+			if err == nil && at >= last && at-last <= 120000 && (status == "pending" || status == "running" || status == "sending") {
+				var previous GroupEvent
+				if decodeErr := json.Unmarshal([]byte(raw), &previous); decodeErr != nil {
+					return decodeErr
+				}
+				if strings.TrimSpace(previous.Text) == strings.TrimSpace(e.Text) && previous.ReplyTo == e.ReplyTo && len(previous.Parts) == len(e.Parts) {
+					previousParts, _ := json.Marshal(previous.Parts)
+					currentParts, _ := json.Marshal(e.Parts)
+					if string(previousParts) == string(currentParts) {
+						continue
+					}
+				}
+			}
 			continuous := err == nil && at >= last && at-last <= window.Milliseconds() && window > 0
 			if !addressed && (!continuous || (status != "pending" && status != "running")) {
 				continue

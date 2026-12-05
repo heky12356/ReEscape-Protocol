@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	openai "github.com/sashabaranov/go-openai"
 	"strings"
@@ -26,6 +27,8 @@ const (
 )
 
 type TurnContext struct {
+	reviewDraft                func(context.Context, *TurnContext, string) (string, bool, error)
+	reviewEvidence             []openai.ChatCompletionMessage
 	requestID                  string
 	turnID                     string
 	sessionID                  string
@@ -60,6 +63,7 @@ type TurnContext struct {
 }
 
 type TurnInput struct {
+	ReviewDraft                func(context.Context, *TurnContext, string) (string, bool, error)
 	HistorySnapshot            []openai.ChatCompletionMessage
 	WorkingContextSnapshot     *state.WorkingContext
 	RequestID                  string
@@ -119,6 +123,7 @@ func NewTurnContext(input TurnInput) *TurnContext {
 		turnID:                     firstNonEmpty(input.TurnID, input.RequestID),
 		sessionID:                  input.SessionID,
 		userID:                     input.UserID,
+		reviewDraft:                input.ReviewDraft,
 		groupID:                    input.GroupID,
 		chatType:                   input.ChatType,
 		message:                    input.Message,

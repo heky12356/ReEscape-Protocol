@@ -180,6 +180,10 @@ func (g *GroupChatManager) snapshot(ctx context.Context, id int64) ([]storage.Gr
 }
 
 func (g *GroupChatManager) Run(ctx context.Context, conn *websocket.Conn) {
+	if err := g.persistence.RecoverAutonomousTurns(ctx); err != nil {
+		utils.Error("recover autonomous turns: %v", err)
+		return
+	}
 	if err := g.persistence.RecoverGroupReplies(ctx); err != nil {
 		utils.Error("recover group replies: %v", err)
 		return
@@ -377,6 +381,9 @@ type participationOutcome struct {
 	MaxSegments   int
 	ReplyTo       bool
 	MentionTarget bool
+	Reason        string
+	Evidence      []int64
+	ReasonType    string
 }
 
 func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orchestrator, id int64, events []storage.GroupEvent, decidedThrough int64) (storage.GroupEvent, participationOutcome, error) {
@@ -390,7 +397,7 @@ func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orche
 		bounded[i].RawEvent = nil
 	}
 
-	definition := openai.Tool{Type: openai.ToolTypeFunction, Function: &openai.FunctionDefinition{Name: "choose_group_participation", Description: "只选择一个 pending_candidates 中的真实群消息；ignore 时 target_sequence 为 0。该工具不直接发言。", Parameters: json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["ignore","react","join","answer"]},"target_sequence":{"type":"integer"},"reply_to":{"type":"boolean"},"mention_target":{"type":"boolean"},"max_segments":{"type":"integer","minimum":0,"maximum":3},"confidence":{"type":"number","minimum":0,"maximum":1},"reason":{"type":"string","maxLength":160}},"required":["action","target_sequence","reply_to","mention_target","max_segments","reason"],"additionalProperties":false}`)}}
+	definition := openai.Tool{Type: openai.ToolTypeFunction, Function: &openai.FunctionDefinition{Name: "choose_group_participation", Description: "只选择一个 pending_candidates 中的真实群消息；ignore 时 target_sequence 为 0。该工具不直接发言。", Parameters: json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["ignore","react","join","answer"]},"target_sequence":{"type":"integer"},"reply_to":{"type":"boolean"},"mention_target":{"type":"boolean"},"max_segments":{"type":"integer","minimum":0,"maximum":3},"confidence":{"type":"number","minimum":0,"maximum":1},"reason":{"type":"string","maxLength":160},"reason_type":{"type":"string","enum":["addressed","unresolved_question","clear_connection","observe"]},"evidence_sequences":{"type":"array","items":{"type":"integer"},"maxItems":6}},"required":["action","target_sequence","reply_to","mention_target","max_segments","reason","reason_type","evidence_sequences"],"additionalProperties":false}`)}}
 	timeout := time.Duration(config.GetConfig().GroupDecisionTimeoutMs) * time.Millisecond
 	ctx, cancel := context.WithTimeout(llm.WithRequestScope(ctx, state.GroupSessionID(id), utils.NewRequestID("group-decision")), timeout)
 	defer cancel()
@@ -418,6 +425,8 @@ func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orche
 		MentionTarget bool    `json:"mention_target"`
 		MaxSegments   int     `json:"max_segments"`
 		Confidence    float64 `json:"confidence,omitempty"`
+		Evidence      []int64 `json:"evidence_sequences,omitempty"`
+		ReasonType    string  `json:"reason_type,omitempty"`
 	}
 	// Some OpenAI-compatible providers append model markup after the JSON object
 	// inside tool arguments. Decode the first complete object and validate every
@@ -435,10 +444,34 @@ func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orche
 	}
 	switch action {
 	case "ignore":
-		return storage.GroupEvent{}, participationOutcome{Action: action}, nil
+		return storage.GroupEvent{}, participationOutcome{Action: action, Reason: decision.Reason, Evidence: decision.Evidence, ReasonType: decision.ReasonType}, nil
 	case "react", "join", "answer":
 	default:
 		return storage.GroupEvent{}, participationOutcome{}, fmt.Errorf("invalid participation action %q", action)
+	}
+	// Legacy providers may omit the new fields; preserve their parser path.
+	// When supplied, evidence must point to real bounded source messages.
+	if decision.ReasonType != "" {
+		switch decision.ReasonType {
+		case "addressed", "unresolved_question", "clear_connection":
+		default:
+			return storage.GroupEvent{}, participationOutcome{}, fmt.Errorf("invalid participation reason type")
+		}
+		if len(decision.Evidence) == 0 || len(decision.Evidence) > 6 {
+			return storage.GroupEvent{}, participationOutcome{}, fmt.Errorf("participation evidence required")
+		}
+		for _, seq := range decision.Evidence {
+			found := false
+			for _, e := range recent {
+				if e.Sequence == seq {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return storage.GroupEvent{}, participationOutcome{}, fmt.Errorf("invented participation evidence")
+			}
+		}
 	}
 	maxSegments := decision.MaxSegments
 	switch action {
@@ -458,6 +491,7 @@ func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orche
 			return event, participationOutcome{
 				Participate: true, Action: action, MaxSegments: maxSegments,
 				ReplyTo: decision.ReplyTo, MentionTarget: decision.MentionTarget,
+				Reason: decision.Reason, Evidence: decision.Evidence, ReasonType: decision.ReasonType,
 			}, nil
 		}
 	}
@@ -466,7 +500,7 @@ func (g *GroupChatManager) chooseParticipation(ctx context.Context, o *llm.Orche
 
 func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id int64, target storage.GroupEvent, events []storage.GroupEvent, history []openai.ChatCompletionMessage, forced bool, outcome participationOutcome, jobs ...*storage.GroupReplyJob) (bool, error) {
 	policy, allowed := config.GetConfig().GroupChat.Policy(id)
-	if !allowed || !policy.Observe {
+	if !allowed || !policy.Observe || (!forced && (!policy.Participate || !config.GetConfig().GroupChat.Autonomous)) {
 		return false, nil
 	}
 	runtime := g.runtime.Get()
@@ -474,9 +508,35 @@ func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id i
 		return false, fmt.Errorf("group reply runtime unavailable")
 	}
 	turnID := utils.NewRequestID("group-reply")
+	if forced && len(jobs) > 0 && jobs[0] != nil {
+		turnID = fmt.Sprintf("group-direct:%d", jobs[0].ID)
+	}
+	if !forced {
+		turnID = fmt.Sprintf("group-auto:%d:%d", id, target.Sequence)
+	}
+	started := time.Now()
+	if err := g.logGroupTurn(ctx, turnID, id, target.UserID, "group_reply_started", map[string]any{"target_sequence": target.Sequence, "direct": forced, "participation": outcome}); err != nil {
+		return false, err
+	}
+	trigger := "direct"
+	autonomousDelivered := false
+	if !forced {
+		trigger = "autonomous"
+		settings := config.GetConfig().GroupChat
+		reserved, reserveErr := g.persistence.ReserveGroupTurn(ctx, id, target.Sequence, turnID, settings.MaxRepliesPerHour, time.Duration(settings.CooldownSeconds)*time.Second, time.Now())
+		if reserveErr != nil || !reserved {
+			return false, reserveErr
+		}
+		defer func() {
+			if err := g.persistence.FinishAutonomousTurn(context.WithoutCancel(ctx), turnID, autonomousDelivered, time.Now()); err != nil {
+				utils.Error("release group turn: %v", err)
+			}
+		}()
+	}
 	sid := state.GroupSessionID(id)
 	history, checkpoint := state.GetManager().WorkingHistory(sid)
 	previousUser, previousAssistant, previousInteraction := groupPreviousMessageTimes(events, target.Sequence)
+	var reviewedThrough int64
 	turn := agent.NewTurnContext(agent.TurnInput{
 		RequestID:                  turnID,
 		TurnID:                     turnID,
@@ -495,12 +555,16 @@ func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id i
 		WorkingContextSnapshot:     &checkpoint,
 		StartedAt:                  target.At,
 		EndedAt:                    target.At,
+		ReviewDraft:                g.groupDraftReviewer(id, target, forced, outcome, &reviewedThrough),
 	})
 	result, err := runtime.RunTurn(modelqueue.Foreground(ctx), turn)
 	if len(result.Events) > 0 && g.events != nil {
 		err = errors.Join(err, g.events.Append(context.WithoutCancel(ctx), result.Events...))
 	}
 	if err != nil {
+		return false, err
+	}
+	if err := g.logGroupTurn(ctx, turnID, id, target.UserID, "group_reply_generated", map[string]any{"should_send": result.ShouldSend, "final_body": result.FinalReply.Content, "segments": result.FinalReply.Segments, "elapsed_ms": time.Since(started).Milliseconds(), "direct": forced}); err != nil {
 		return false, err
 	}
 	if !result.ShouldSend || strings.TrimSpace(result.FinalReply.Content) == "" {
@@ -548,6 +612,35 @@ func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id i
 		return false, err
 	}
 	defer unlock()
+	// Permission and context are checked again while holding the delivery lock.
+	policy, allowed = config.GetConfig().GroupChat.Policy(id)
+	if !allowed || !policy.Observe || (!forced && (!policy.Participate || !config.GetConfig().GroupChat.Autonomous)) {
+		return false, nil
+	}
+	if !forced {
+		settings := config.GetConfig().GroupChat
+		liveProgress, progressErr := g.persistence.GroupProgress(ctx, id)
+		if progressErr != nil {
+			return false, progressErr
+		}
+		if !liveProgress.LastReplied.IsZero() && time.Since(liveProgress.LastReplied) < time.Duration(settings.CooldownSeconds)*time.Second {
+			return false, g.logGroupTurn(ctx, turnID, id, target.UserID, "group_reply_cancelled", map[string]any{"reason": "cooldown_changed_during_generation"})
+		}
+		n, countErr := g.persistence.AutonomousTurnsLastHour(ctx, id, time.Now())
+		if countErr != nil {
+			return false, countErr
+		}
+		if autonomousReplyLimitReached(settings.MaxRepliesPerHour, n) {
+			return false, g.logGroupTurn(ctx, turnID, id, target.UserID, "group_reply_cancelled", map[string]any{"reason": "hour_budget_changed"})
+		}
+		latest, _, snapshotErr := g.snapshot(ctx, id)
+		if snapshotErr != nil {
+			return false, snapshotErr
+		}
+		if len(latest) > 0 && latest[len(latest)-1].Sequence > reviewedThrough {
+			return false, g.logGroupTurn(ctx, turnID, id, target.UserID, "group_reply_cancelled", map[string]any{"reason": "context_changed_after_review"})
+		}
+	}
 	if len(jobs) > 0 && jobs[0] != nil {
 		if err := g.persistence.MarkGroupReplySending(ctx, jobs[0].ID); err != nil {
 			return false, err
@@ -563,6 +656,11 @@ func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id i
 		attempted := delivery.FirstCommitted || delivery.Status != service.DeliveryResultCancelled
 		return attempted, errors.Join(deliveryEventErr, fmt.Errorf("group delivery failed (%s): %s", delivery.Status, delivery.Error))
 	}
+	if !forced {
+		autonomousDelivered = true
+		deliveryEventErr = errors.Join(deliveryEventErr, g.persistence.FinishAutonomousTurn(context.WithoutCancel(ctx), turnID, true, time.Now()))
+	}
+	deliveryEventErr = errors.Join(deliveryEventErr, g.persistence.RecordGroupReplyTime(context.WithoutCancel(ctx), id, time.Now()))
 	// Only confirmed actual sends become assistant history or feedback targets.
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -571,6 +669,7 @@ func (g *GroupChatManager) reply(ctx context.Context, conn *websocket.Conn, id i
 			continue
 		}
 		event := storage.GroupEvent{
+			TurnID: turnID, Trigger: trigger,
 			GroupID: id, MessageID: item.MessageID, UserID: target.SelfID,
 			Role: "assistant", At: item.DeliveredAt, Text: item.Content,
 			ReplyTo: item.ReplyTo, Mentions: append([]int64(nil), item.Mentions...),
@@ -710,10 +809,14 @@ func (g *GroupChatManager) decideReply(ctx context.Context, conn *websocket.Conn
 		// Cooldown suppresses a reply for now, not the underlying messages. Keep
 		// them pending so they can be judged once the cooldown expires.
 		threadFollowup = sameThreadFollowupPending(id, events, progress.DecidedThrough, settings.ThreadFollowupWindowSeconds)
-		if !threadFollowup && now.Sub(progress.LastReplied) < time.Duration(settings.CooldownSeconds)*time.Second {
+		if now.Sub(progress.LastReplied) < time.Duration(settings.CooldownSeconds)*time.Second {
 			return progress, nil
 		}
-		if autonomousReplyLimitReached(settings.MaxRepliesPerHour, countAutonomousGroupReplies(events, ownIDs, now)) {
+		count, countErr := g.persistence.AutonomousTurnsLastHour(ctx, id, now)
+		if countErr != nil {
+			return progress, countErr
+		}
+		if autonomousReplyLimitReached(settings.MaxRepliesPerHour, count) {
 			return progress, nil
 		}
 		canChoose = true
@@ -737,6 +840,9 @@ func (g *GroupChatManager) decideReply(ctx context.Context, conn *websocket.Conn
 	}
 	if !forced && threadFollowup && (outcome.Action == "react" || outcome.Action == "join") {
 		outcome.MaxSegments = 1
+	}
+	if err := g.logGroupTurn(ctx, fmt.Sprintf("group-decision:%d:%d", id, events[len(events)-1].Sequence), id, target.UserID, "group_participation_decision", map[string]any{"target_sequence": target.Sequence, "outcome": outcome, "frequency_check": "passed", "trigger": "autonomous"}); err != nil {
+		return progress, err
 	}
 	participate := outcome.Participate
 	if participate && target.Role == "user" && !forced {
@@ -763,7 +869,11 @@ func (g *GroupChatManager) decideReply(ctx context.Context, conn *websocket.Conn
 			g.recordReplyAttempt(id, target.Sequence, !attempted && replyErr != nil, now.Add(time.Since(replyStarted)))
 		}
 		if attempted {
-			progress.LastReplied = time.Now()
+			stored, progressErr := g.persistence.GroupProgress(context.WithoutCancel(ctx), id)
+			replyErr = errors.Join(replyErr, progressErr)
+			if progressErr == nil {
+				progress.LastReplied = stored.LastReplied
+			}
 		} else if replyErr != nil {
 			progress.DecidedThrough = previousCursor
 		}

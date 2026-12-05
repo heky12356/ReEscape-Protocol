@@ -18,6 +18,8 @@ const StyleFlushTaskName = "learned_styles"
 // LearnedStyle augments the character card without rewriting its identity.
 // Examples retain their real user-input or delivered-reply provenance.
 type LearnedStyle struct {
+	Scene           string          `json:"scene,omitempty"`
+	Intent          string          `json:"intent,omitempty"`
 	ID              string          `json:"id"`
 	Character       string          `json:"character"`
 	UserID          int64           `json:"user_id"`

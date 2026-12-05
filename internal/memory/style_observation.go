@@ -38,6 +38,8 @@ type StyleRevision struct{ Scope, Epoch uint64 }
 
 // StyleSignal is validated against the real input by the service before commit.
 type StyleSignal struct {
+	Scene           string   `json:"scene,omitempty"`
+	Intent          string   `json:"intent,omitempty"`
 	EvidenceTurnID  string   `json:"-"`
 	MessageID       int64    `json:"message_id,omitempty"`
 	AuthorID        int64    `json:"author_id,omitempty"`
@@ -273,6 +275,12 @@ func (sm *StyleManager) ApplySignals(character string, userID int64, sessionID, 
 					continue
 				}
 				existing.Evidence = appendEvidence(existing.Evidence, signalEvidence(turnID, signal))
+				if existing.Scene == "" {
+					existing.Scene = signal.Scene
+				}
+				if existing.Intent == "" {
+					existing.Intent = signal.Intent
+				}
 				existing.Confidence = (existing.Confidence + signal.Confidence) / 2
 				existing.UpdatedAt = time.Now()
 				if len(existing.Evidence) >= minObservations {
@@ -301,6 +309,7 @@ func (sm *StyleManager) ApplySignals(character string, userID int64, sessionID, 
 		item := scope
 		item.ID, item.Version, item.Status = utils.NewRequestID("style"), version, "active"
 		item.Key, item.Dimension, item.Rule = signal.Key, signal.Dimension, signal.Rule
+		item.Scene, item.Intent = signal.Scene, signal.Intent
 		item.Example, item.Source, item.Confidence = styleExcerpt(signal.Example, 600), signal.Source, signal.Confidence
 		item.Cues = append([]string(nil), signal.Cues...)
 		item.CreatedAt, item.UpdatedAt = time.Now(), time.Now()

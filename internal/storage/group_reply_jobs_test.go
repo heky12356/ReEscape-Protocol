@@ -85,6 +85,41 @@ func TestGroupReplyQueueMergesOnlySameMemberAndSurvivesRestart(t *testing.T) {
 	}
 }
 
+func TestDuplicateQuestionTriggersShareRunningJob(t *testing.T) {
+	p := queryTestPersistence(t)
+	ctx := context.Background()
+	base := time.Now().Add(-time.Minute)
+	e := GroupEvent{Sequence: 1, GroupID: 42, UserID: 1, Role: "user", SelfID: 99, Mentions: []int64{99}, Text: "这个怎么改？", At: base}
+	if err := p.QueueGroupReplies(ctx, 42, []GroupEvent{e}, 0); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := p.PendingGroupReplies(ctx, 42, time.Now())
+	if err != nil || len(jobs) != 1 {
+		t.Fatal(jobs, err)
+	}
+	if ok, err := p.ClaimGroupReply(ctx, &jobs[0]); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	e.Sequence = 2
+	e.At = base.Add(5 * time.Second)
+	if err := p.QueueGroupReplies(ctx, 42, []GroupEvent{e}, 0); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := p.Database().QueryRow("SELECT COUNT(*) FROM group_reply_jobs").Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	e.Sequence = 3
+	e.Text = "另一个问题"
+	e.At = base.Add(6 * time.Second)
+	if err := p.QueueGroupReplies(ctx, 42, []GroupEvent{e}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Database().QueryRow("SELECT COUNT(*) FROM group_reply_jobs").Scan(&count); err != nil || count != 2 {
+		t.Fatal(count, err)
+	}
+}
+
 func TestGroupReplyClaimRefreshesMergedPayloadAndDebounce(t *testing.T) {
 	p := queryTestPersistence(t)
 	ctx := context.Background()

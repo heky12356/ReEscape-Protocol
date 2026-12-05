@@ -113,6 +113,21 @@ func TestParticipationViewMarksContinuationOfBotThread(t *testing.T) {
 	}
 }
 
+func TestThreadLinkRequiresTextRelationshipAndBoundedTime(t *testing.T) {
+	base := time.Now()
+	for _, tt := range []struct {
+		text  string
+		after time.Duration
+		want  bool
+	}{{"晚上吃什么", time.Second, false}, {"你刚才说的为什么", 119 * time.Second, true}, {"你刚才说的为什么", 121 * time.Second, false}} {
+		events := []storage.GroupEvent{{Sequence: 1, Role: "assistant", Text: "这个数学问题还没有解答", At: base}, {Sequence: 2, Role: "user", Text: tt.text, At: base.Add(tt.after)}}
+		view := buildParticipationViewWithWindow(42, events, 300*time.Second)
+		if view.RecentMessages[1].FollowsBotThread != tt.want {
+			t.Fatal(tt, view)
+		}
+	}
+}
+
 func TestParticipationViewSpendsSameThreadFollowupBudgetAfterContinuation(t *testing.T) {
 	base := time.Date(2026, 12, 3, 11, 58, 0, 0, time.UTC)
 	events := []storage.GroupEvent{

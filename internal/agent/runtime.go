@@ -30,6 +30,8 @@ type Runtime struct {
 
 type replyFinalizationMode uint8
 
+func (r *Runtime) Orchestrator() *llm.Orchestrator { return r.orchestrator }
+
 const (
 	replyFinalizationOff replyFinalizationMode = iota
 	replyRecovery
@@ -81,6 +83,7 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	toolPolicy.SessionID = turn.SessionID()
 	openAITools := tools.ToOpenAIToolsWithPolicy(r.registry, toolPolicy)
 	openAITools = append(openAITools, SubmitChatReplyTool())
+	skillEvents := r.resolveSkillsForTurn(runCtx, turn)
 	messages, err := r.prepareMessages(runCtx, turn, openAITools)
 	if err != nil {
 		return TurnResult{}, fmt.Errorf("prepare context: %w", err)
@@ -92,7 +95,7 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 		UserID: turn.UserID(), Actor: turn.Actor(), Model: cfg.AiReplyModel,
 	}
 	events := make([]eventlog.Event, 0)
-	for _, event := range resolveTurnSkills(turn) {
+	for _, event := range skillEvents {
 		events = append(events, event.WithCorrelation(correlation))
 	}
 	scheduleManaged := false
@@ -101,6 +104,27 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	hasPendingSubmissionMetadata := false
 	finalizationMode := replyFinalizationOff
 	segmentationCorrectionAttempted := false
+	// Review each complete draft once, before either the short-reply path or
+	// segmentation. A rejected draft must never become a fallback send.
+	review := func(draft string) (string, bool, error) {
+		if turn.reviewDraft == nil {
+			return draft, true, nil
+		}
+		// Retain the existing compatible-provider recovery for plain-text
+		// submit_chat_reply envelopes, reviewing their body rather than JSON.
+		if recovered, recoverErr := parseSubmittedChatReply(openai.ToolCall{Function: openai.FunctionCall{Arguments: draft}}); recoverErr == nil {
+			draft = recovered.Content
+			pendingSubmissionMetadata = recovered
+			hasPendingSubmissionMetadata = true
+		}
+		turn.reviewEvidence = nil
+		for _, m := range messages {
+			if m.Role == "tool" {
+				turn.reviewEvidence = append(turn.reviewEvidence, openai.ChatCompletionMessage{Role: "tool", Content: m.Content})
+			}
+		}
+		return turn.reviewDraft(runCtx, turn, draft)
+	}
 	finishReply := func(reply FinalReply) TurnResult {
 		if hasPendingSubmissionMetadata {
 			reply = preserveSubmissionMetadata(reply, pendingSubmissionMetadata)
@@ -117,6 +141,9 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 		}
 		if strings.TrimSpace(fallbackDraft) == "" {
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, fmt.Errorf("%w: final submission recovery failed (%s); no visible draft available", ErrEmptyModelResponse, reason)
+		}
+		if turn.reviewDraft != nil {
+			return finishReply(FinalReply{Content: fallbackDraft, Segments: []ReplySegment{{Text: fallbackDraft}}, Structured: true, FallbackReason: reason}), nil
 		}
 		return finishReply(fallbackChatReply(fallbackDraft, reason)), nil
 	}
@@ -214,6 +241,19 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 			}
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		} else if ok {
+			if finalizationMode != replyDraftSegmentation && turn.reviewDraft != nil {
+				pendingSubmissionMetadata = finalReply
+				hasPendingSubmissionMetadata = true
+				draft, send, reviewErr := review(finalReply.Content)
+				if reviewErr != nil || !send {
+					return TurnResult{Handled: true, Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, reviewErr
+				}
+				// The reviewed body becomes the only segmentation source, including
+				// model submissions that already contained multiple segments.
+				finalReply.Content = draft
+				finalReply.Segments = []ReplySegment{{Text: draft}}
+				finalizationMode = replyFinalizationOff
+			}
 			if finalizationMode == replyDraftSegmentation {
 				if err := validateDraftSegmentation(fallbackDraft, finalReply); err != nil {
 					events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
@@ -233,11 +273,15 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 			if finalizationMode == replyFinalizationOff && len(finalReply.Segments) == 1 {
 				draft := finalReply.Segments[0].Text
 				if directReply, direct := directSingleSegmentReply(draft, message.ReasoningContent); direct {
-					pendingSubmissionMetadata = finalReply
+					if !hasPendingSubmissionMetadata {
+						pendingSubmissionMetadata = finalReply
+					}
 					hasPendingSubmissionMetadata = true
 					return finishReply(directReply), nil
 				}
-				pendingSubmissionMetadata = finalReply
+				if !hasPendingSubmissionMetadata {
+					pendingSubmissionMetadata = finalReply
+				}
 				hasPendingSubmissionMetadata = true
 				fallbackDraft = draft
 				finalizationMode = replyDraftSegmentation
@@ -255,6 +299,11 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 					return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 				}
 				if finalizationMode == replyRecovery {
+					var send bool
+					reply, send, err = review(reply)
+					if err != nil || !send {
+						return TurnResult{Handled: true, Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
+					}
 					if directReply, direct := directSingleSegmentReply(reply, message.ReasoningContent); direct {
 						return finishReply(directReply), nil
 					}
@@ -274,6 +323,11 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 				messages = buildReplyRecoveryMessages(messages, turn)
 				finalizationMode = replyRecovery
 				continue
+			}
+			var send bool
+			reply, send, err = review(reply)
+			if err != nil || !send {
+				return TurnResult{Handled: true, Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 			}
 			if directReply, direct := directSingleSegmentReply(reply, message.ReasoningContent); direct {
 				return finishReply(directReply), nil

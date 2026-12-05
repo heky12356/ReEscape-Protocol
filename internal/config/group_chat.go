@@ -32,7 +32,7 @@ type GroupChatConfig struct {
 }
 
 func DefaultGroupChatConfig() GroupChatConfig {
-	return GroupChatConfig{Groups: []GroupPolicy{}, LearningEnabled: true, UseExpressions: true, LearnBatchSize: 30, LearnIntervalSeconds: 300, DecisionIntervalSeconds: 15, CooldownSeconds: 90, ThreadFollowupWindowSeconds: 120, MaxRepliesPerHour: 6, ExcludedUsers: []int64{}, PersonalityMode: "off", PersonalityFields: []string{"tone", "style", "habits", "interests", "traits"}}
+	return GroupChatConfig{Groups: []GroupPolicy{}, LearningEnabled: true, UseExpressions: true, LearnBatchSize: 30, LearnIntervalSeconds: 300, DecisionIntervalSeconds: 30, CooldownSeconds: 120, ThreadFollowupWindowSeconds: 120, MaxRepliesPerHour: 6, ExcludedUsers: []int64{}, PersonalityMode: "off", PersonalityFields: []string{"tone", "style", "habits", "interests", "traits"}}
 }
 
 func ParseGroupChatConfig(raw string) (GroupChatConfig, error) {

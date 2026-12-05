@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { adminApi } from '../api/adminApi';
 import { Panel } from './common/Panel';
 const switches = [['styleLearningEnabled', '表达学习总开关（含私聊）'], ['learningEnabled', '后台自动学习'], ['useExpressions', '使用习得表达'], ['autonomous', '模型自主参与'], ['shareExpressions', '共享允许迁移的群表达']];
-const numbers = [['learnBatchSize', '每批学习消息数', 2, 100], ['learnIntervalSeconds', '学习间隔（秒）', 5, 86400], ['decisionIntervalSeconds', '参与判断间隔（秒）', 2, 3600], ['cooldownSeconds', '跨话题冷却（秒）', 0, 86400], ['threadFollowupWindowSeconds', '同线程续话窗口（秒）', 0, 3600], ['maxRepliesPerHour', '每小时自主发言上限（0 为不限）', 0, null]];
+const numbers = [['learnBatchSize', '每批学习消息数', 2, 100], ['learnIntervalSeconds', '学习间隔（秒）', 5, 86400], ['decisionIntervalSeconds', '参与判断间隔（秒）', 2, 3600], ['cooldownSeconds', '自主回复冷却（秒）', 0, 86400], ['threadFollowupWindowSeconds', '同线程续话窗口（秒）', 0, 120], ['maxRepliesPerHour', '每小时自主发言上限（0 为不限）', 0, null]];
 export function GroupSettings() {
   const [config, setConfig] = useState(null),
     [error, setError] = useState(''),

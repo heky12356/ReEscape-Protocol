@@ -10,7 +10,7 @@ import (
 func expressionReferences(styles []memory.LearnedStyle) []map[string]any {
 	out := make([]map[string]any, 0, len(styles))
 	for _, s := range styles {
-		out = append(out, map[string]any{"id": s.ID, "key": s.Key, "status": s.Status, "rule": memoryExcerpt(s.Rule, 180), "example": memoryExcerpt(s.Example, 180), "meaning": memoryExcerpt(s.Meaning, 200), "avoid": boundedMemoryList(s.Avoid), "negative_example": memoryExcerpt(s.NegativeExample, 180), "observations": len(s.Evidence)})
+		out = append(out, map[string]any{"id": s.ID, "key": s.Key, "scene": s.Scene, "intent": s.Intent, "scope": s.SessionID, "status": s.Status, "rule": memoryExcerpt(s.Rule, 180), "example": memoryExcerpt(s.Example, 180), "meaning": memoryExcerpt(s.Meaning, 200), "avoid": boundedMemoryList(s.Avoid), "negative_example": memoryExcerpt(s.NegativeExample, 180), "observations": len(s.Evidence)})
 	}
 	return out
 }

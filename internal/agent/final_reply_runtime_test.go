@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -121,7 +122,8 @@ func TestRuntimeUsesDraftLengthAndBoundaryGate(t *testing.T) {
 				if index == 1 {
 					return openai.ChatCompletionMessage{Role: "assistant", Content: test.draft}, nil
 				}
-				return submittedReplyMessage(`{"segments":[{"text":"判断后的一段"}]}`), nil
+				arguments, _ := json.Marshal(submittedChatReply{Segments: []ReplySegment{{Text: test.draft}}})
+				return submittedReplyMessage(string(arguments)), nil
 			}}
 			runtime, turn := newFinalReplyTestRuntime(t, provider, 1)
 			result, err := runtime.RunTurn(context.Background(), turn)
@@ -228,7 +230,9 @@ func TestRuntimeSegmentsShortPlainTextWhenReasoningRequiresSegments(t *testing.T
 						ReasoningContent: test.reasoning,
 					}, nil
 				}
-				return submittedReplyMessage(`{"segments":[{"text":"第一段"},{"text":"第二段"}]}`), nil
+				parts := strings.SplitN(test.draft, " ", 2)
+				arguments, _ := json.Marshal(submittedChatReply{Segments: []ReplySegment{{Text: parts[0]}, {Text: parts[1]}}})
+				return submittedReplyMessage(string(arguments)), nil
 			}}
 			runtime, turn := newFinalReplyTestRuntime(t, provider, 1)
 			result, err := runtime.RunTurn(context.Background(), turn)

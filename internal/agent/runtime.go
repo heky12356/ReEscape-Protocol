@@ -100,6 +100,7 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 	pendingSubmissionMetadata := FinalReply{}
 	hasPendingSubmissionMetadata := false
 	finalizationMode := replyFinalizationOff
+	segmentationCorrectionAttempted := false
 	finishReply := func(reply FinalReply) TurnResult {
 		if hasPendingSubmissionMetadata {
 			reply = preserveSubmissionMetadata(reply, pendingSubmissionMetadata)
@@ -120,7 +121,7 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 		return finishReply(fallbackChatReply(fallbackDraft, reason)), nil
 	}
 	// Finalization preserves the step limit while allowing one narrowly scoped
-	// recovery or draft-segmentation request. Finalization requests cannot use
+	// recovery or draft-segmentation request plus one content correction. These cannot use
 	// business tools or replay the full conversation.
 	for step := 0; step < budget.MaxSteps || finalizationMode != replyFinalizationOff; step++ {
 		if err := runCtx.Err(); err != nil {
@@ -213,6 +214,22 @@ func (r *Runtime) RunTurn(ctx context.Context, turn *TurnContext) (TurnResult, e
 			}
 			return TurnResult{Trace: trace, Events: events, ScheduleManaged: scheduleManaged}, err
 		} else if ok {
+			if finalizationMode == replyDraftSegmentation {
+				if err := validateDraftSegmentation(fallbackDraft, finalReply); err != nil {
+					events = appendLLMFailureEvent(&trace, events, turn, correlation, req, modelResult, err)
+					if segmentationCorrectionAttempted {
+						return fallbackReply("segmentation_content_mismatch")
+					}
+					segmentationCorrectionAttempted = true
+					messages = replySegmentationCorrectionMessages(fallbackDraft, finalReply, err)
+					continue
+				}
+				if len(finalReply.Segments) == 1 {
+					// Trimming is for comparison only; retain the original formatting.
+					finalReply.Segments[0].Text = fallbackDraft
+					finalReply.Content = fallbackDraft
+				}
+			}
 			if finalizationMode == replyFinalizationOff && len(finalReply.Segments) == 1 {
 				draft := finalReply.Segments[0].Text
 				if directReply, direct := directSingleSegmentReply(draft, message.ReasoningContent); direct {
